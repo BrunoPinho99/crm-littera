@@ -5,19 +5,15 @@ import {
   Workflow,
   Plus,
   ArrowRight,
-  ArrowLeft,
   Mail,
   Phone,
-  Sparkles,
   Zap,
   Edit2,
-  CheckCircle2,
-  Clock,
-  Play,
   Pause,
+  SlidersHorizontal,
 } from 'lucide-react';
-import { LinkedInIcon } from '../LinkedInIcon';
 import { BDRCadencia } from '../BDRTypes';
+import AutomationFlowBuilder from './AutomationFlowBuilder';
 
 interface CadenciasViewProps {
   onOpenNovaCadenciaModal: () => void;
@@ -27,6 +23,7 @@ export default function CadenciasView({
   onOpenNovaCadenciaModal,
 }: CadenciasViewProps) {
   const [isEditing, setIsEditing] = useState(false);
+  const [selectedCadenciaNome, setSelectedCadenciaNome] = useState('Cadência outbound · Mid-market');
   const [toast, setToast] = useState<string | null>(null);
 
   const cadencias: BDRCadencia[] = [
@@ -97,147 +94,13 @@ export default function CadenciasView({
     }
   };
 
-  // MODO EDITOR DE FLUXO DA AUTOMAÇÃO
+  // MODO EDITOR VISUAL DE FLUXO DA AUTOMAÇÃO
   if (isEditing) {
     return (
-      <div className="space-y-6">
-        {toast && (
-          <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#141417] border border-white/16 text-xs text-[#FAFAFA] shadow-xl animate-in fade-in">
-            <CheckCircle2 className="w-4 h-4 text-[#10B981]" />
-            <span>{toast}</span>
-          </div>
-        )}
-
-        {/* CABEÇALHO DO EDITOR */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setIsEditing(false)}
-              className="p-1.5 rounded-lg bg-[#1A1A1E] text-[#9CA3AF] hover:text-[#FAFAFA] border border-white/8 transition cursor-pointer"
-              title="Voltar para cadências"
-            >
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-            <div>
-              <div className="text-[10px] font-mono tracking-widest uppercase text-[#52525B]">
-                EDITOR DE AUTOMAÇÃO MULTICANAL
-              </div>
-              <h1 className="text-[20px] font-semibold text-[#FAFAFA] tracking-tight">
-                Editor: Outbound Mid-market
-              </h1>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={handlePublish}
-            className="flex items-center gap-1.5 px-5 py-2 rounded-full bg-white hover:bg-neutral-200 text-black text-xs font-semibold shadow-xs transition cursor-pointer active:scale-95 self-start sm:self-auto"
-          >
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>Publicar alterações</span>
-          </button>
-        </div>
-
-        {/* PAINEL FLUXO DA AUTOMAÇÃO COM AÇÃO LINKEDIN & NOVO PASSO */}
-        <div className="bg-[#141417] border border-white/8 rounded-2xl p-5 md:p-6 space-y-5">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-sm font-medium text-[#FAFAFA]">Fluxo da automação</h2>
-              <p className="text-[11px] text-[#52525B]">Passos sequenciais executados pelo motor de envio com IA</p>
-            </div>
-            <span className="text-xs font-mono text-[#10B981] bg-[#10B981]/10 px-2.5 py-1 rounded-full border border-[#10B981]/20">
-              Modo rascunho ativo
-            </span>
-          </div>
-
-          {/* ÁREA VISUAL DO FLUXO (PONTILHADA) */}
-          <div className="bg-grid-dots rounded-2xl p-6 border border-white/8 overflow-x-auto">
-            <div className="flex items-center min-w-max gap-3 py-2">
-              {/* Gatilho (Ícone em Laranja) */}
-              <div className="w-56 p-4 rounded-xl bg-[#141417] border border-[#F97316]/40 shadow-xs space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-[#F97316] font-semibold">
-                    Gatilho
-                  </span>
-                  <div className="p-1 rounded-md bg-[#F97316]/15 text-[#F97316]">
-                    <Zap className="w-3.5 h-3.5" />
-                  </div>
-                </div>
-                <div>
-                  <span className="text-xs font-semibold text-[#FAFAFA] block">Lead adicionado</span>
-                  <span className="text-[11px] text-[#9CA3AF] block mt-0.5">Lista: Mid-market BR</span>
-                </div>
-              </div>
-
-              {/* Conector */}
-              <div className="flex flex-col items-center px-1 text-[10px] font-mono text-[#52525B]">
-                <span className="mb-0.5">imediato</span>
-                <ArrowRight className="w-3.5 h-3.5 text-[#52525B]" />
-              </div>
-
-              {/* Passo 01: E-mail Inicial */}
-              <div className="w-56 p-4 rounded-xl bg-[#141417] border border-white/12 shadow-xs space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-[#9CA3AF]">
-                    Passo 01
-                  </span>
-                  <div className="p-1 rounded-md bg-white/10 text-white">
-                    <Mail className="w-3.5 h-3.5" />
-                  </div>
-                </div>
-                <div>
-                  <span className="text-xs font-semibold text-[#FAFAFA] block">E-mail inicial</span>
-                  <span className="text-[11px] text-[#9CA3AF] block mt-0.5">Personalizado por IA</span>
-                </div>
-              </div>
-
-              {/* Conector */}
-              <div className="flex flex-col items-center px-1 text-[10px] font-mono text-[#52525B]">
-                <span className="mb-0.5">+ 1 dia</span>
-                <ArrowRight className="w-3.5 h-3.5 text-[#52525B]" />
-              </div>
-
-              {/* Ação LinkedIn: Visitar perfil */}
-              <div className="w-56 p-4 rounded-xl bg-[#141417] border border-white/12 shadow-xs space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-mono uppercase tracking-wider text-[#60A5FA]">
-                    Passo 02 · LinkedIn
-                  </span>
-                  <div className="p-1 rounded-md bg-[#60A5FA]/15 text-[#60A5FA]">
-                    <LinkedInIcon className="w-3.5 h-3.5" />
-                  </div>
-                </div>
-                <div>
-                  <span className="text-xs font-semibold text-[#FAFAFA] block">Visitar perfil</span>
-                  <span className="text-[11px] text-[#9CA3AF] block mt-0.5">Aquece o contato no canal</span>
-                </div>
-              </div>
-
-              {/* Conector */}
-              <div className="flex flex-col items-center px-1 text-[10px] font-mono text-[#52525B]">
-                <span className="mb-0.5">+ 2 dias</span>
-                <ArrowRight className="w-3.5 h-3.5 text-[#52525B]" />
-              </div>
-
-              {/* Botão Novo Passo */}
-              <button
-                type="button"
-                onClick={() => {
-                  setToast('Novo passo adicionado ao fluxo');
-                  setTimeout(() => setToast(null), 2000);
-                }}
-                className="w-44 p-4 rounded-xl border border-dashed border-white/20 hover:border-white/40 bg-[#141417]/40 flex flex-col items-center justify-center text-center space-y-1.5 transition cursor-pointer hover:bg-white/4"
-              >
-                <div className="w-7 h-7 rounded-full bg-[#1A1A1E] text-white flex items-center justify-center border border-white/8">
-                  <Plus className="w-3.5 h-3.5" />
-                </div>
-                <span className="text-xs font-medium text-[#FAFAFA]">Novo passo</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+      <AutomationFlowBuilder
+        onBack={() => setIsEditing(false)}
+        cadenciaNome={selectedCadenciaNome}
+      />
     );
   }
 
@@ -254,18 +117,32 @@ export default function CadenciasView({
             Cadências
           </h1>
           <p className="text-xs text-[#9CA3AF] mt-1">
-            Fluxos de e-mail e tarefas manuais com ganchos automáticos personalizados.
+            Crie e personalize automações completas e fluxos visuais para acelerar o processo comercial.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenNovaCadenciaModal}
-          className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white hover:bg-[#E5E5E5] text-black text-xs font-semibold shadow-xs transition cursor-pointer active:scale-95 self-start sm:self-auto"
-        >
-          <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
-          <span>Nova cadência</span>
-        </button>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedCadenciaNome('Cadência outbound · Mid-market');
+              setIsEditing(true);
+            }}
+            className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#1A1A1E] hover:bg-white/10 text-[#FAFAFA] text-xs font-semibold border border-white/12 shadow-xs transition cursor-pointer active:scale-95"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-[#F97316]" />
+            <span>Editor visual de automação</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenNovaCadenciaModal}
+            className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white hover:bg-[#E5E5E5] text-black text-xs font-semibold shadow-xs transition cursor-pointer active:scale-95"
+          >
+            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>Nova cadência</span>
+          </button>
+        </div>
       </div>
 
       {/* QUADRO VISUAL DE AUTOMAÇÕES */}
@@ -416,7 +293,10 @@ export default function CadenciasView({
                   <td className="py-3.5 pl-4 text-right">
                     <button
                       type="button"
-                      onClick={() => setIsEditing(true)}
+                      onClick={() => {
+                        setSelectedCadenciaNome(cad.nome);
+                        setIsEditing(true);
+                      }}
                       className="px-3 py-1 rounded-full text-[11px] text-[#9CA3AF] hover:text-[#FAFAFA] bg-[#1A1A1E] hover:bg-white/10 border border-white/8 transition cursor-pointer"
                     >
                       Editar
