@@ -1,31 +1,31 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const inter = Inter({
+  variable: "--font-inter",
   subsets: ["latin"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
   subsets: ["latin"],
 });
 
 export const metadata: Metadata = {
-  title: "CRM Littera - Prospecção Escolar",
-  description: "CRM de prospecção escolar automatizada para o Littera",
+  title: "BDR Flow - Revenue Workspace",
+  description: "Workspace operacional B2B de prospecção inteligente",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html
       lang="pt-BR"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${inter.variable} ${jetbrainsMono.variable} dark h-full antialiased`}
       suppressHydrationWarning
     >
-      <body className="min-h-full flex flex-col bg-slate-50 dark:bg-[#09090b] text-slate-900 dark:text-neutral-100 transition-colors duration-300" suppressHydrationWarning>
+      <body className="min-h-full flex flex-col bg-[#0B0B0D] text-[#FAFAFA] font-sans antialiased selection:bg-white selection:text-black overflow-x-hidden" suppressHydrationWarning>
         <ThemeProvider>
           {children}
         </ThemeProvider>
