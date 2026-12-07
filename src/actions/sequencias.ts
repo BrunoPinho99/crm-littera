@@ -602,6 +602,7 @@ export async function getFilaEnviosAction(filtroStatus?: string): Promise<
     inscricao_id: item.inscricao_id,
     passo_id: item.passo_id,
     contato_id: item.contato_id,
+    canal: item.canal || 'email',
     para: item.para,
     assunto: item.assunto,
     corpo_html: item.corpo_html,
@@ -609,6 +610,7 @@ export async function getFilaEnviosAction(filtroStatus?: string): Promise<
     status: item.status,
     agendado_para: item.agendado_para,
     enviado_em: item.enviado_em,
+    provider_message_id: item.provider_message_id || null,
     erro: item.erro,
     criado_em: item.criado_em,
     escolaNome: item.inscricoes?.escolas?.nome || 'Escola',
@@ -652,6 +654,62 @@ export async function aprovarItemFilaAction(
 
   if (error) return { success: false, error: error.message };
   revalidatePath('/fila');
+  return { success: true };
+}
+
+/**
+ * Conclui um envio semi-automático de DM no Instagram após confirmação explícita do operador.
+ */
+export async function concluirEnvioInstagramAction(
+  filaId: string,
+  textoFinal?: string
+): Promise<{ success: boolean; error?: string }> {
+  await requireUser();
+
+  const { data: item, error: fetchErr } = await supabaseAdmin
+    .from('fila_envios')
+    .select('id, inscricao_id, contato_id, para, corpo_texto, inscricoes(escola_id)')
+    .eq('id', filaId)
+    .single();
+
+  if (fetchErr || !item) {
+    return { success: false, error: fetchErr?.message || 'Item da fila não encontrado.' };
+  }
+
+  const nowIso = new Date().toISOString();
+  const corpoFinal = (textoFinal ?? item.corpo_texto ?? '').trim();
+
+  const { error: updateErr } = await supabaseAdmin
+    .from('fila_envios')
+    .update({
+      status: 'enviado',
+      enviado_em: nowIso,
+      ...(corpoFinal ? { corpo_texto: corpoFinal } : {}),
+    })
+    .eq('id', filaId);
+
+  if (updateErr) {
+    return { success: false, error: updateErr.message };
+  }
+
+  const escolaId = (item.inscricoes as unknown as { escola_id?: string } | null)?.escola_id;
+  if (escolaId) {
+    await supabaseAdmin.from('interacoes').insert({
+      escola_id: escolaId,
+      contato_id: item.contato_id,
+      tipo: 'instagram',
+      assunto: 'DM enviada no Instagram',
+      conteudo: corpoFinal,
+      metadata: {
+        canal: 'instagram',
+        handle: item.para,
+        fila_id: filaId,
+      },
+    });
+  }
+
+  revalidatePath('/fila');
+  revalidatePath('/pipeline');
   return { success: true };
 }
 

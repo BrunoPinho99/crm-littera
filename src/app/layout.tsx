@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemeProvider } from "@/components/ThemeProvider";
+import AppShell from "@/components/layout/AppShell";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -14,20 +15,28 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "BDR Flow - Revenue Workspace",
-  description: "Workspace operacional B2B de prospecção inteligente",
+  title: "BDR Flow · Littera Outbound",
+  description:
+    "Sistema interno de prospecção outbound B2B do Littera para escolas de Ensino Médio e cursinhos.",
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
     <html
       lang="pt-BR"
       className={`${inter.variable} ${jetbrainsMono.variable} dark h-full antialiased`}
       suppressHydrationWarning
     >
-      <body className="min-h-full flex flex-col bg-[#0B0B0D] text-[#FAFAFA] font-sans antialiased selection:bg-white selection:text-black overflow-x-hidden" suppressHydrationWarning>
+      <body
+        className="h-full bg-[#09090B] text-[#FAFAFA] font-sans antialiased selection:bg-white selection:text-black overflow-hidden"
+        suppressHydrationWarning
+      >
         <ThemeProvider>
-          {children}
+          <AppShell>{children}</AppShell>
         </ThemeProvider>
       </body>
     </html>

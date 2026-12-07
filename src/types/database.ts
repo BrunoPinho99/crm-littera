@@ -42,6 +42,7 @@ export type TipoInteracao =
   | 'email_aberto' 
   | 'descadastro' 
   | 'whatsapp' 
+  | 'instagram'
   | 'ligacao' 
   | 'reuniao_agendada' 
   | 'reuniao_realizada' 
@@ -66,6 +67,8 @@ export interface Escola {
   email_geral_verificado_em?: string | null;
   site: string | null;
   dominio: string | null;
+  instagram_url?: string | null;
+  instagram_handle?: string | null;
   google_place_id?: string | null;
   google_rating?: number | null;
   google_avaliacoes?: number | null;
@@ -106,6 +109,7 @@ export interface Contato {
   email_verificado_em: string | null;
   telefone: string | null;
   linkedin_url: string | null;
+  instagram_url?: string | null;
   fonte: FonteContato;
   fonte_url: string | null;
   confianca: number | null;
@@ -233,7 +237,9 @@ export interface ScoreDetalhes {
   criterios: ScoreCriterio[];
 }
 
-export type TipoPassoSequencia = 'email_novo' | 'email_resposta' | 'email_outro_contato';
+export type CanalEnvio = 'email' | 'whatsapp' | 'instagram';
+
+export type TipoPassoSequencia = 'email_novo' | 'email_resposta' | 'email_outro_contato' | 'whatsapp' | 'instagram';
 
 export type StatusInscricao =
   | 'ativa'
@@ -265,6 +271,7 @@ export interface SequenciaPasso {
   sequencia_id: string;
   ordem: number;
   dias_apos_anterior: number;
+  canal?: CanalEnvio;
   tipo: TipoPassoSequencia;
   assunto_template: string;
   corpo_template: string;
@@ -295,6 +302,7 @@ export interface FilaEnvio {
   inscricao_id: string;
   passo_id: string | null;
   contato_id: string | null;
+  canal?: CanalEnvio;
   para: string;
   assunto: string;
   corpo_html: string;
@@ -302,6 +310,7 @@ export interface FilaEnvio {
   status: StatusFilaEnvio;
   agendado_para: string;
   enviado_em: string | null;
+  provider_message_id?: string | null;
   erro: string | null;
   criado_em: string;
 }

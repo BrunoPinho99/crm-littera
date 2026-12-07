@@ -26,7 +26,7 @@ sys.path.insert(0, str(ROOT_DIR))
 
 from scripts.lib.supabase_client import get_supabase_credentials
 from scripts.lib.google_places import buscar_escola_places, extrair_dominio
-from scripts.lib.site_crawler import crawl_escola_site
+from scripts.lib.site_crawler import crawl_escola_site, extrair_handle_instagram
 from scripts.lib.extrator_claude import extrair_decisores_com_claude
 from scripts.lib.hunter import hunter_domain_search, hunter_email_finder, DEFAULT_PRICE_HUNTER_CREDIT
 
@@ -278,6 +278,20 @@ def processar_decisores_escolas(
         if site_atual:
             paginas = crawl_escola_site(site_atual, max_paginas=8)
             resumo["paginas_rastreadas"] += len(paginas)
+
+            # Extrai perfil oficial do Instagram encontrado nas páginas rastreadas
+            if not esc.get("instagram_url"):
+                for pag in paginas:
+                    ig_links = pag.get("instagram_links") or []
+                    for ig_link in ig_links:
+                        handle = extrair_handle_instagram(ig_link)
+                        if handle:
+                            patch_escola["instagram_url"] = f"https://instagram.com/{handle}"
+                            patch_escola["instagram_handle"] = handle
+                            logging.info(f"  -> Instagram encontrado: @{handle}")
+                            break
+                    if patch_escola.get("instagram_url"):
+                        break
 
         novos_contatos: List[Dict[str, Any]] = []
 

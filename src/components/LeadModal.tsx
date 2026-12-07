@@ -31,7 +31,8 @@ import {
   Clock,
   MessageSquareCheck,
   Send,
-  RotateCcw
+  RotateCcw,
+  AtSign,
 } from 'lucide-react';
 import { 
   addContatoAction, 
@@ -549,6 +550,28 @@ export default function LeadModal({
                   >
                     <Globe className="w-3 h-3" />
                     <span>Visitar Site</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                )}
+                {(lead?.instagram_url || lead?.instagram_handle) && (
+                  <a
+                    href={
+                      lead.instagram_url
+                        ? lead.instagram_url.startsWith('http')
+                          ? lead.instagram_url
+                          : `https://instagram.com/${lead.instagram_url.replace(/^@/, '')}`
+                        : `https://instagram.com/${(lead.instagram_handle || '').replace(/^@/, '')}`
+                    }
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-medium text-pink-600 dark:text-pink-400 bg-pink-50 dark:bg-pink-950/60 hover:underline border border-pink-200 dark:border-pink-900/50"
+                  >
+                    <AtSign className="w-3 h-3" />
+                    <span>
+                      {lead.instagram_handle
+                        ? `@${lead.instagram_handle.replace(/^@/, '')}`
+                        : 'Instagram'}
+                    </span>
                     <ExternalLink className="w-2.5 h-2.5" />
                   </a>
                 )}

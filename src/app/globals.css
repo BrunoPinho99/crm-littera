@@ -3,17 +3,17 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --canvas: #0B0B0D;
-  --sidebar: #0E0E11;
-  --surface: #141417;
-  --secondary: #1A1A1E;
+  --canvas: #09090B;
+  --sidebar: #0B0B0C;
+  --surface: #111113;
+  --secondary: #18181B;
   --text-main: #FAFAFA;
-  --text-secondary: #9CA3AF;
+  --text-secondary: #A1A1AA;
   --text-muted: #52525B;
-  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-subtle: rgba(39, 39, 42, 0.8);
   --border-active: rgba(255, 255, 255, 0.16);
   --success: #10B981;
-  --warning: #F97316;
+  --warning: #F59E0B;
   --danger: #EF4444;
   --info: #60A5FA;
 }
@@ -33,8 +33,8 @@ body {
 
 /* Fundo pontilhado escuro para nós de automações */
 .bg-grid-dots {
-  background-color: #101012;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.12) 1px, transparent 1px);
+  background-color: #09090B;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.1) 1px, transparent 1px);
   background-size: 20px 20px;
 }
 

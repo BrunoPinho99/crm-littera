@@ -1,6 +1,7 @@
 import 'server-only';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { enviarEmail } from '@/lib/envio/enviarEmail';
+import { enviarMensagemWhatsApp, validarNumeroWhatsApp } from '@/lib/whatsapp';
 import { podeEnviarEmail } from '@/lib/envio/regrasEnvio';
 import { carregarFeriadosSet } from '@/actions/sequencias';
 import { estaNaJanelaDeEnvio, agendarProximoPasso } from './janelas';
@@ -272,9 +273,25 @@ export async function executarMotorSequencias(options?: {
           }
         }
 
-        if (!contatoAlvo || !contatoAlvo.email) {
-          erros.push(`Inscrição ${inscricao.id} não possui contato válido para o passo ${passo.ordem}.`);
-          continue;
+        const isWhatsAppPasso = passo.canal === 'whatsapp' || passo.tipo === 'whatsapp';
+        let destinoEnvio = '';
+
+        if (isWhatsAppPasso) {
+          const telefoneBruto = contatoAlvo?.telefone || (escola as Escola).telefone || '';
+          const validacaoWa = validarNumeroWhatsApp(telefoneBruto);
+          if (!validacaoWa.valido) {
+            erros.push(
+              `Inscrição ${inscricao.id} não possui telefone/WhatsApp válido para o passo ${passo.ordem} (${validacaoWa.motivo || 'inválido'}).`
+            );
+            continue;
+          }
+          destinoEnvio = validacaoWa.numeroFormatado;
+        } else {
+          if (!contatoAlvo || !contatoAlvo.email) {
+            erros.push(`Inscrição ${inscricao.id} não possui contato válido para o passo ${passo.ordem}.`);
+            continue;
+          }
+          destinoEnvio = contatoAlvo.email.trim().toLowerCase();
         }
 
         // Busca dados da caixa para remetente
@@ -292,13 +309,13 @@ export async function executarMotorSequencias(options?: {
 
         // Renderiza conteúdo do passo
         const renderResult = await renderizarPasso({
-          assuntoTemplate: passo.assunto_template,
+          assuntoTemplate: passo.assunto_template || (isWhatsAppPasso ? 'Mensagem WhatsApp' : ''),
           corpoTemplate: passo.corpo_template,
           variaveis: {
-            primeiro_nome: contatoAlvo.nome,
+            primeiro_nome: contatoAlvo?.nome || null,
             escola: (escola as Escola).nome,
             cidade: (escola as Escola).cidade || 'Brasília',
-            cargo: contatoAlvo.cargo || 'Direção Pedagógica',
+            cargo: contatoAlvo?.cargo || 'Direção Pedagógica',
             gancho: (escola as Escola).gancho_personalizacao,
             link_agenda: linkAgenda(escola as Escola, contatoAlvo),
             remetente: nomeRemetente,
@@ -319,9 +336,10 @@ export async function executarMotorSequencias(options?: {
         await supabaseAdmin.from('fila_envios').insert({
           inscricao_id: inscricao.id,
           passo_id: passo.id,
-          contato_id: contatoAlvo.id,
-          para: contatoAlvo.email.trim().toLowerCase(),
-          assunto: renderResult.assunto,
+          contato_id: contatoAlvo?.id || null,
+          canal: isWhatsAppPasso ? 'whatsapp' : 'email',
+          para: destinoEnvio,
+          assunto: renderResult.assunto || (isWhatsAppPasso ? 'Mensagem WhatsApp' : ''),
           corpo_html: renderResult.corpoHtml,
           corpo_texto: renderResult.corpoTexto,
           status: statusFila,
@@ -383,40 +401,86 @@ export async function executarMotorSequencias(options?: {
           .eq('id', item.passo_id)
           .single();
 
-        // Parâmetros de resposta (threading: In-Reply-To e References)
-        let emRespostaA: { threadId?: string | null; rfcMessageId?: string | null } | undefined = undefined;
-        if (passo && passo.tipo === 'email_resposta') {
-          emRespostaA = {
-            threadId: inscricao.thread_id,
-            rfcMessageId: inscricao.ultimo_rfc_message_id || inscricao.rfc_message_id_inicial,
-          };
-        }
+        const isWhatsAppItem =
+          item.canal === 'whatsapp' ||
+          passo?.canal === 'whatsapp' ||
+          passo?.tipo === 'whatsapp';
 
-        // Disparo real via Brevo API
-        const resultadoEnvio = await enviarEmail({
-          caixaId: inscricao.caixa_envio_id,
-          para: item.para,
-          assunto: item.assunto,
-          html: item.corpo_html,
-          texto: item.corpo_texto,
-          escolaId: inscricao.escola_id,
-          contatoId: item.contato_id,
-          emRespostaA,
-        });
-
-        // Sucesso no envio: atualiza fila
-        await supabaseAdmin
-          .from('fila_envios')
-          .update({
-            status: 'enviado',
-            enviado_em: new Date().toISOString(),
-          })
-          .eq('id', item.id);
-
-        // Atualiza a inscrição e calcula o próximo passo
         const ordemAtual = passo ? passo.ordem : (inscricao.passo_atual || 0) + 1;
-        const threadIdFinal = inscricao.thread_id || resultadoEnvio.provedorThreadId;
-        const rfcInicialFinal = inscricao.rfc_message_id_inicial || resultadoEnvio.rfcMessageId;
+        let threadIdFinal = inscricao.thread_id;
+        let rfcInicialFinal = inscricao.rfc_message_id_inicial;
+        let ultimoRfcMessageId = inscricao.ultimo_rfc_message_id;
+
+        if (isWhatsAppItem) {
+          // Disparo real via Evolution API (WhatsApp)
+          const resWhatsApp = await enviarMensagemWhatsApp({
+            telefone: item.para,
+            texto: item.corpo_texto,
+          });
+
+          if (!resWhatsApp.sucesso) {
+            throw new Error(resWhatsApp.erro || 'Falha ao enviar WhatsApp via Evolution API');
+          }
+
+          await supabaseAdmin
+            .from('fila_envios')
+            .update({
+              status: 'enviado',
+              enviado_em: new Date().toISOString(),
+              provider_message_id: resWhatsApp.messageId || null,
+            })
+            .eq('id', item.id);
+
+          // Registra interação de WhatsApp na timeline da escola
+          await supabaseAdmin.from('interacoes').insert({
+            escola_id: inscricao.escola_id,
+            contato_id: item.contato_id,
+            tipo: 'whatsapp',
+            assunto: item.assunto || `WhatsApp · Toque ${ordemAtual}`,
+            conteudo: item.corpo_texto,
+            provedor_id: resWhatsApp.messageId || null,
+            metadata: {
+              canal: 'whatsapp',
+              telefone: resWhatsApp.numeroFormatado || item.para,
+              fila_id: item.id,
+              passo_ordem: ordemAtual,
+            },
+          });
+        } else {
+          // Parâmetros de resposta (threading: In-Reply-To e References)
+          let emRespostaA: { threadId?: string | null; rfcMessageId?: string | null } | undefined = undefined;
+          if (passo && passo.tipo === 'email_resposta') {
+            emRespostaA = {
+              threadId: inscricao.thread_id,
+              rfcMessageId: inscricao.ultimo_rfc_message_id || inscricao.rfc_message_id_inicial,
+            };
+          }
+
+          // Disparo real via Brevo API
+          const resultadoEnvio = await enviarEmail({
+            caixaId: inscricao.caixa_envio_id,
+            para: item.para,
+            assunto: item.assunto,
+            html: item.corpo_html,
+            texto: item.corpo_texto,
+            escolaId: inscricao.escola_id,
+            contatoId: item.contato_id,
+            emRespostaA,
+          });
+
+          // Sucesso no envio: atualiza fila
+          await supabaseAdmin
+            .from('fila_envios')
+            .update({
+              status: 'enviado',
+              enviado_em: new Date().toISOString(),
+            })
+            .eq('id', item.id);
+
+          threadIdFinal = inscricao.thread_id || resultadoEnvio.provedorThreadId;
+          rfcInicialFinal = inscricao.rfc_message_id_inicial || resultadoEnvio.rfcMessageId;
+          ultimoRfcMessageId = resultadoEnvio.rfcMessageId;
+        }
 
         // Busca o próximo passo para calcular os dias até o próximo envio
         const { data: proximoPassoList } = await supabaseAdmin
@@ -445,7 +509,7 @@ export async function executarMotorSequencias(options?: {
             passo_atual: ordemAtual,
             thread_id: threadIdFinal,
             rfc_message_id_inicial: rfcInicialFinal,
-            ultimo_rfc_message_id: resultadoEnvio.rfcMessageId,
+            ultimo_rfc_message_id: ultimoRfcMessageId,
             proximo_envio_em: proximoEnvioEm,
             status: novoStatusInscricao,
             atualizado_em: new Date().toISOString(),

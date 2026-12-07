@@ -191,6 +191,51 @@ def extrair_telefones(text: str) -> List[str]:
                     tels.add(f"({ddd}) {num[:5]}-{num[5:]}")
     return sorted(list(tels))
 
+INSTAGRAM_PATHS_IGNORADOS = {
+    "p",
+    "reel",
+    "reels",
+    "explore",
+    "stories",
+    "tv",
+    "accounts",
+    "direct",
+    "share",
+    "sharer",
+    "about",
+    "legal",
+    "developer",
+    "directory",
+    "tags",
+    "locations",
+}
+
+
+def extrair_handle_instagram(url: str) -> Optional[str]:
+    """
+    Extrai e normaliza o @handle de uma URL do Instagram, ignorando links
+    genéricos como /p/, /reel/, /explore/, /stories/ etc.
+    """
+    if not url or "instagram.com" not in url.lower():
+        return None
+    try:
+        parsed = urlparse(url.strip())
+        netloc = parsed.netloc.lower()
+        if "instagram.com" not in netloc:
+            return None
+        segmentos = [s for s in parsed.path.split("/") if s.strip()]
+        if not segmentos:
+            return None
+        primeiro = segmentos[0].strip().lstrip("@").lower()
+        if primeiro in INSTAGRAM_PATHS_IGNORADOS:
+            return None
+        if not re.match(r"^[a-z0-9._]{1,30}$", primeiro):
+            return None
+        return primeiro
+    except Exception:
+        return None
+
+
 def extrair_links_sociais(soup: BeautifulSoup) -> Dict[str, List[str]]:
     """Extrai links de perfis no LinkedIn e Instagram."""
     linkedin = set()
@@ -200,8 +245,10 @@ def extrair_links_sociais(soup: BeautifulSoup) -> Dict[str, List[str]]:
         href = a["href"].strip()
         if "linkedin.com/in/" in href or "linkedin.com/company/" in href:
             linkedin.add(href.split("?")[0])
-        elif "instagram.com/" in href and not any(x in href for x in ["/p/", "/explore/", "/reel/"]):
-            instagram.add(href.split("?")[0])
+        elif "instagram.com/" in href.lower():
+            handle = extrair_handle_instagram(href)
+            if handle:
+                instagram.add(f"https://instagram.com/{handle}")
 
     return {
         "linkedin": sorted(list(linkedin)),
@@ -212,6 +259,9 @@ def processar_pagina(html: str, url: str) -> Dict[str, Any]:
     """Limpa a página e extrai o texto principal e metadados."""
     soup = BeautifulSoup(html, "html.parser")
 
+    # Extrai redes sociais ANTES de remover header/footer/nav (onde costumam ficar os ícones)
+    sociais = extrair_links_sociais(soup)
+
     # Remove elementos não textuais e repetitivos
     for tag in soup(["script", "style", "noscript", "svg", "iframe", "nav", "footer", "header"]):
         tag.decompose()
@@ -219,7 +269,6 @@ def processar_pagina(html: str, url: str) -> Dict[str, Any]:
     clean_text = soup.get_text(separator="\n", strip=True)
     emails = extrair_emails(html, soup)
     telefones = extrair_telefones(clean_text)
-    sociais = extrair_links_sociais(soup)
 
     return {
         "url": url,
