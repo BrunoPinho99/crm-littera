@@ -126,6 +126,47 @@ export async function getUnreadInboxCountAction(): Promise<number> {
   }
 }
 
+export async function getAgentLiveStatusAction(): Promise<{
+  isRunning: boolean;
+  autonomiaDias: number;
+  escolasDisponiveis: number;
+}> {
+  try {
+    const supabase = await createServerSupabaseClient();
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    if (!user) return { isRunning: false, autonomiaDias: 0, escolasDisponiveis: 0 };
+
+    const noventaMinAtras = new Date(Date.now() - 90 * 60 * 1000).toISOString();
+
+    const [{ count: runningCount }, { count: disponiveisCount }] = await Promise.all([
+      supabaseAdmin
+        .from('agente_execucoes')
+        .select('*', { count: 'exact', head: true })
+        .eq('status', 'rodando')
+        .gte('iniciado_em', noventaMinAtras),
+      supabaseAdmin
+        .from('escolas')
+        .select('*', { count: 'exact', head: true })
+        .in('status_qualificacao', ['bruto', 'enriquecido', 'qualificado'])
+        .eq('status_funil', 'novo')
+        .is('entregue_em', null),
+    ]);
+
+    const escolasDisponiveis = disponiveisCount || 0;
+    const autonomiaDias = Math.round((escolasDisponiveis / 20) * 10) / 10;
+
+    return {
+      isRunning: (runningCount || 0) > 0,
+      autonomiaDias,
+      escolasDisponiveis,
+    };
+  } catch {
+    return { isRunning: false, autonomiaDias: 0, escolasDisponiveis: 0 };
+  }
+}
+
 export async function getDashboardRealDataAction(): Promise<DashboardRealData> {
   const empty: DashboardRealData = {
     metrics: {

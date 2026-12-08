@@ -4,7 +4,8 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Menu, Search, Sparkles } from 'lucide-react';
-import { getUnreadInboxCountAction } from '@/actions/dashboard';
+import { getAgentLiveStatusAction, getUnreadInboxCountAction } from '@/actions/dashboard';
+import { getStatusHorariosAgente } from '@/lib/agente/horario';
 import Sidebar from './Sidebar';
 
 const SIDEBAR_STORAGE_KEY = 'bdr-flow-sidebar-collapsed';
@@ -26,6 +27,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
   const [unreadInboxCount, setUnreadInboxCount] = useState(0);
+  const [roboRodando, setRoboRodando] = useState(false);
+  const [agora, setAgora] = useState<Date>(() => new Date());
 
   const isStandalone = STANDALONE_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
@@ -47,7 +50,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
       getUnreadInboxCountAction()
         .then((count) => setUnreadInboxCount(count))
         .catch(() => {});
+      getAgentLiveStatusAction()
+        .then((s) => setRoboRodando(s.isRunning))
+        .catch(() => {});
     }
+
+    const timer = setInterval(() => setAgora(new Date()), 30000);
+    return () => clearInterval(timer);
   }, [isStandalone]);
 
   const toggleCollapse = useCallback(() => {
@@ -89,6 +98,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   );
   const currentTitle = matchedRoute ? matchedRoute.title : 'Dashboard';
 
+  const scheduleStatus = getStatusHorariosAgente(agora, roboRodando);
+  const agentWorking = scheduleStatus.trabalhandoAgora;
+
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-[#09090B] text-[#FAFAFA]">
       <Sidebar
@@ -97,6 +109,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         isMobileOpen={isMobileOpen}
         onCloseMobile={() => setIsMobileOpen(false)}
         unreadInboxCount={unreadInboxCount}
+        agentWorking={agentWorking}
+        agentStatusTitle={scheduleStatus.resumoLabel}
       />
 
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-[#09090B]">
@@ -134,10 +148,19 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
 
             <Link
               href="/agente"
-              className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#111113] hover:bg-zinc-900 border border-zinc-800/80 hover:border-zinc-700 text-[11px] font-medium text-zinc-300 hover:text-white transition"
+              title={`${scheduleStatus.resumoLabel} · ${scheduleStatus.proximoTurnoLabel}`}
+              className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium whitespace-nowrap transition ${
+                agentWorking
+                  ? 'bg-[#10B981]/10 hover:bg-[#10B981]/15 border-[#10B981]/30 text-[#10B981]'
+                  : 'bg-[#111113] hover:bg-zinc-900 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'
+              }`}
             >
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              <span>Agente ativo</span>
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  agentWorking ? 'bg-[#10B981] animate-pulse' : 'bg-zinc-600'
+                }`}
+              />
+              <span>{agentWorking ? 'Agente trabalhando' : 'Agente inativo'}</span>
             </Link>
 
             <Link

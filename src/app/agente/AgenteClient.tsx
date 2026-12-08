@@ -1,33 +1,39 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import Link from 'next/link';
-import { 
-  Bot, 
-  Play, 
-  ArrowLeft, 
-  CheckCircle2, 
-  AlertCircle, 
-  Loader2, 
-  Clock, 
-  DollarSign, 
-  Calendar, 
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  Bot,
+  Play,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  Clock,
+  DollarSign,
+  Calendar,
   Database,
   RefreshCw,
-  AlertTriangle
+  AlertTriangle,
 } from 'lucide-react';
 import { AgenteExecucao, LoteDiario } from '@/types/database';
-import { getHistoricoExecucoesAction, getLoteHojeAction, getLastAgentExecution } from '@/actions/leads';
+import {
+  getHistoricoExecucoesAction,
+  getLoteHojeAction,
+  getLastAgentExecution,
+} from '@/actions/leads';
+import { getAgentLiveStatusAction } from '@/actions/dashboard';
+import { getStatusHorariosAgente, isExecucaoAtivaAgora } from '@/lib/agente/horario';
 import RodarAgenteModal from '@/components/RodarAgenteModal';
 
 interface AgenteClientProps {
   initialHistorico: AgenteExecucao[];
   initialLoteHoje: LoteDiario | null;
   initialUltimaExecucao: AgenteExecucao | null;
+  initialAutonomiaDias: number;
+  initialEscolasDisponiveis: number;
 }
 
 function formatSaoPaulo(dateString?: string | null): string {
-  if (!dateString) return '-';
+  if (!dateString) return '—';
   try {
     const d = new Date(dateString);
     return new Intl.DateTimeFormat('pt-BR', {
@@ -47,24 +53,36 @@ export default function AgenteClient({
   initialHistorico,
   initialLoteHoje,
   initialUltimaExecucao,
+  initialAutonomiaDias,
+  initialEscolasDisponiveis,
 }: AgenteClientProps) {
   const [historico, setHistorico] = useState<AgenteExecucao[]>(initialHistorico);
   const [loteHoje, setLoteHoje] = useState<LoteDiario | null>(initialLoteHoje);
-  const [ultimaExecucao, setUltimaExecucao] = useState<AgenteExecucao | null>(initialUltimaExecucao);
+  const [ultimaExecucao, setUltimaExecucao] = useState<AgenteExecucao | null>(
+    initialUltimaExecucao
+  );
+  const [autonomiaDias, setAutonomiaDias] = useState<number>(initialAutonomiaDias);
+  const [escolasDisponiveis, setEscolasDisponiveis] = useState<number>(
+    initialEscolasDisponiveis
+  );
+  const [agora, setAgora] = useState<Date>(() => new Date());
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
   const atualizarDados = useCallback(async () => {
     setIsRefreshing(true);
     try {
-      const [novoHist, novoLote, novaExec] = await Promise.all([
+      const [novoHist, novoLote, novaExec, live] = await Promise.all([
         getHistoricoExecucoesAction(50),
         getLoteHojeAction(),
         getLastAgentExecution(),
+        getAgentLiveStatusAction(),
       ]);
       setHistorico(novoHist);
       setLoteHoje(novoLote);
       setUltimaExecucao(novaExec);
+      setAutonomiaDias(live.autonomiaDias);
+      setEscolasDisponiveis(live.escolasDisponiveis);
     } catch (err) {
       console.error('Erro ao atualizar dados do agente:', err);
     } finally {
@@ -72,68 +90,90 @@ export default function AgenteClient({
     }
   }, []);
 
-  // Polling automático a cada 15 segundos enquanto houver execução 'rodando'
+  // Atualiza relógio de Brasília a cada 30s para ligar/desligar indicadores em tempo real
   useEffect(() => {
-    const isRodando = historico.some((h) => h.status === 'rodando') || ultimaExecucao?.status === 'rodando';
-    let interval: NodeJS.Timeout | null = null;
+    const timer = setInterval(() => setAgora(new Date()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
-    if (isRodando) {
-      interval = setInterval(() => {
-        atualizarDados();
-      }, 15000);
-    }
+  const execucaoAtivaAgora = useMemo(
+    () =>
+      isExecucaoAtivaAgora(ultimaExecucao, agora) ||
+      historico.some((h) => isExecucaoAtivaAgora(h, agora)),
+    [historico, ultimaExecucao, agora]
+  );
 
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [historico, ultimaExecucao, atualizarDados]);
+  // Polling automático a cada 15s enquanto houver execução ativa
+  useEffect(() => {
+    if (!execucaoAtivaAgora) return;
+    const interval = setInterval(() => {
+      atualizarDados();
+    }, 15000);
+    return () => clearInterval(interval);
+  }, [execucaoAtivaAgora, atualizarDados]);
 
-  const diasRestantes = ultimaExecucao?.detalhes?.dias_restantes;
-  const isBaseAcabando = typeof diasRestantes === 'number' && diasRestantes < 5;
+  const scheduleStatus = useMemo(
+    () => getStatusHorariosAgente(agora, execucaoAtivaAgora),
+    [agora, execucaoAtivaAgora]
+  );
+
+  const diasRestantes =
+    typeof ultimaExecucao?.detalhes?.dias_restantes === 'number'
+      ? ultimaExecucao.detalhes.dias_restantes
+      : autonomiaDias;
+  const isBaseAcabando = diasRestantes < 5;
 
   return (
     <div className="space-y-6">
-      {/* Botão Voltar e Título */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <Link
-            href="/"
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-neutral-400 dark:hover:text-neutral-200 mb-2 transition"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Voltar ao CRM</span>
-          </Link>
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs">
-              <Bot className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-xl font-bold text-slate-900 dark:text-neutral-100">
-                Agente SDR Diário
-              </h1>
-              <p className="text-xs text-slate-500 dark:text-neutral-400">
-                Rotina automatizada de qualificação, personalização e entrega de 20 leads por dia
-              </p>
-            </div>
+      {/* CABEÇALHO NO PADRÃO BDR FLOW DESIGN SYSTEM */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2.5 flex-wrap">
+            <h1 className="text-[20px] font-semibold text-[#FAFAFA] tracking-tight">
+              Agente SDR Diário
+            </h1>
+
+            {/* Pílula fixa: Verde quando trabalhando, apagado quando inativo */}
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border whitespace-nowrap transition-colors ${
+                scheduleStatus.trabalhandoAgora
+                  ? 'bg-[#10B981]/10 text-[#10B981] border-[#10B981]/25'
+                  : 'bg-[#1A1A1E] text-[#9CA3AF] border-white/8'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  scheduleStatus.trabalhandoAgora
+                    ? 'bg-[#10B981] animate-pulse'
+                    : 'bg-[#52525B]'
+                }`}
+              />
+              <span>
+                {scheduleStatus.trabalhandoAgora ? 'Trabalhando agora' : 'Inativo agora'}
+              </span>
+            </span>
           </div>
+
+          <p className="text-xs text-[#9CA3AF]">
+            Qualificação diária de escolas reais, descoberta de decisores e janelas automáticas de disparo.
+          </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2.5 self-start sm:self-auto">
           <button
             type="button"
             onClick={() => atualizarDados()}
             disabled={isRefreshing}
-            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-slate-700 dark:text-neutral-200 hover:bg-slate-50 dark:hover:bg-neutral-800 transition cursor-pointer"
-            title="Atualizar lista agora"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#1A1A1E] hover:bg-white/10 text-xs font-medium text-[#FAFAFA] border border-white/8 transition cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 text-[#9CA3AF] ${isRefreshing ? 'animate-spin' : ''}`} />
             <span>Atualizar</span>
           </button>
 
           <button
             type="button"
             onClick={() => setIsModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 transition shadow-xs cursor-pointer active:scale-95"
+            className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white hover:bg-neutral-200 text-black text-xs font-semibold shadow-xs transition cursor-pointer active:scale-95"
           >
             <Play className="w-3.5 h-3.5 fill-current" />
             <span>Rodar agente agora</span>
@@ -141,217 +181,266 @@ export default function AgenteClient({
         </div>
       </div>
 
-      {/* Alerta de Base Esgotando (< 5 dias) */}
+      {/* ALERTA DE BASE ACABANDO */}
       {isBaseAcabando && (
-        <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200 flex items-start gap-3 shadow-xs animate-in fade-in">
-          <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        <div className="p-4 rounded-2xl bg-[#141417] border border-[#F97316]/30 flex items-start gap-3">
+          <div className="w-8 h-8 rounded-xl bg-[#F97316]/10 border border-[#F97316]/25 flex items-center justify-center shrink-0">
+            <AlertTriangle className="w-4 h-4 text-[#F97316]" />
+          </div>
           <div className="space-y-1 text-xs">
-            <h4 className="font-bold">Atenção: Base de prospecção acabando</h4>
-            <p>
-              A base atual rende cerca de <strong>{diasRestantes} dias</strong>. Amplie as regiões em <code>scripts/config/regioes.json</code> e rode o importador do Censo para garantir novos leads qualificados.
+            <h4 className="font-semibold text-[#FAFAFA]">Base de prospecção abaixo de 5 dias</h4>
+            <p className="text-[#9CA3AF]">
+              Restam <span className="font-mono tabular-nums text-[#FAFAFA]">{escolasDisponiveis}</span> escolas
+              ainda não entregues (~<span className="font-mono tabular-nums text-[#FAFAFA]">{diasRestantes}</span> dias).
+              Amplie as regiões em <code className="text-[#FAFAFA]">scripts/config/regioes.json</code> para importar mais colégios.
             </p>
           </div>
         </div>
       )}
 
-      {/* Cards de Métricas Principais */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Lote de Hoje */}
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-neutral-800 shadow-xs space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-neutral-400 font-semibold">
-            <span>Lote de Hoje</span>
-            <Calendar className="w-4 h-4 text-blue-500" />
+      {/* PAINEL DE HORÁRIOS DE TRABALHO (VERDE = TRABALHANDO / APAGADO = INATIVO) */}
+      <div className="bg-[#141417] border border-white/8 rounded-2xl p-5 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-medium text-[#FAFAFA]">Horários de operação</h2>
+            <p className="text-[11px] text-[#9CA3AF] mt-0.5 truncate">
+              {scheduleStatus.resumoLabel} · {scheduleStatus.proximoTurnoLabel}
+            </p>
           </div>
-          <div className="text-2xl font-black text-slate-900 dark:text-neutral-100">
+
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#1A1A1E] border border-white/8 text-[11px] text-[#9CA3AF] self-start sm:self-auto whitespace-nowrap">
+            <Clock className="w-3.5 h-3.5 text-[#9CA3AF]" />
+            <span>{scheduleStatus.diaSemanaLabel}</span>
+            <span className="font-mono tabular-nums text-[#FAFAFA]">
+              {scheduleStatus.horaAtualSP} BRT
+            </span>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {scheduleStatus.janelas.map((janela) => (
+            <div
+              key={janela.id}
+              className={`rounded-xl p-4 border transition-colors ${
+                janela.ativa
+                  ? 'bg-[#10B981]/[0.06] border-[#10B981]/30'
+                  : 'bg-[#1A1A1E]/70 border-white/8'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[#FAFAFA]">{janela.titulo}</span>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10px] font-medium border whitespace-nowrap ${
+                    janela.ativa
+                      ? 'bg-[#10B981]/15 text-[#10B981] border-[#10B981]/30'
+                      : 'bg-[#141417] text-[#52525B] border-white/6'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      janela.ativa ? 'bg-[#10B981] animate-pulse' : 'bg-[#52525B]'
+                    }`}
+                  />
+                  <span>{janela.ativa ? 'Trabalhando' : 'Inativo'}</span>
+                </span>
+              </div>
+
+              <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                <span
+                  className={`text-lg font-semibold font-mono tabular-nums ${
+                    janela.ativa ? 'text-[#10B981]' : 'text-[#FAFAFA]'
+                  }`}
+                >
+                  {janela.horario}
+                </span>
+                <span className="text-[11px] text-[#9CA3AF]">{janela.dias}</span>
+              </div>
+
+              <p className="mt-1.5 text-[11px] text-[#9CA3AF] leading-relaxed">
+                {janela.descricao}
+              </p>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* 4 CARTÕES DE MÉTRICAS REAIS */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-[#141417] border border-white/8 rounded-2xl p-5 space-y-2">
+          <div className="flex items-center justify-between text-xs text-[#9CA3AF]">
+            <span>Lote de hoje</span>
+            <Calendar className="w-4 h-4 text-[#52525B]" />
+          </div>
+          <div className="text-[24px] font-bold font-mono tabular-nums text-[#FAFAFA] tracking-tight">
             {loteHoje ? `${loteHoje.quantidade} de 20` : '0 de 20'}
           </div>
-          <div className="text-[11px] text-slate-500">
+          <div className="text-[11px] text-[#9CA3AF]">
             {loteHoje?.motivo_incompleto ? (
-              <span className="text-amber-600 dark:text-amber-400 font-medium">
-                Incompleto: {loteHoje.motivo_incompleto}
-              </span>
+              <span className="text-[#F97316]">Incompleto: {loteHoje.motivo_incompleto}</span>
             ) : loteHoje?.quantidade === 20 ? (
-              <span className="text-emerald-600 font-bold">Meta completa entregue!</span>
+              <span className="text-[#10B981]">Meta diária entregue</span>
             ) : (
               <span>Nenhum lote entregue hoje</span>
             )}
           </div>
         </div>
 
-        {/* Status Atual do Agente */}
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-neutral-800 shadow-xs space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-neutral-400 font-semibold">
-            <span>Status da Operação</span>
-            <Bot className="w-4 h-4 text-indigo-500" />
+        <div className="bg-[#141417] border border-white/8 rounded-2xl p-5 space-y-2">
+          <div className="flex items-center justify-between text-xs text-[#9CA3AF]">
+            <span>Status do robô</span>
+            <Bot className="w-4 h-4 text-[#52525B]" />
           </div>
           <div className="flex items-center gap-2">
-            {ultimaExecucao?.status === 'rodando' ? (
-              <>
-                <Loader2 className="w-5 h-5 text-blue-600 animate-spin" />
-                <span className="text-lg font-bold text-blue-600 dark:text-blue-400">Rodando</span>
-              </>
-            ) : ultimaExecucao?.status === 'sucesso' ? (
-              <>
-                <CheckCircle2 className="w-5 h-5 text-emerald-600" />
-                <span className="text-lg font-bold text-emerald-600 dark:text-emerald-400">Pronto</span>
-              </>
-            ) : ultimaExecucao?.status === 'erro' ? (
-              <>
-                <AlertCircle className="w-5 h-5 text-rose-600" />
-                <span className="text-lg font-bold text-rose-600 dark:text-rose-400">Falha</span>
-              </>
-            ) : (
-              <span className="text-lg font-bold text-slate-400">Inativo</span>
-            )}
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                execucaoAtivaAgora ? 'bg-[#10B981] animate-pulse' : 'bg-[#52525B]'
+              }`}
+            />
+            <span
+              className={`text-[20px] font-semibold tracking-tight ${
+                execucaoAtivaAgora ? 'text-[#10B981]' : 'text-[#FAFAFA]'
+              }`}
+            >
+              {execucaoAtivaAgora
+                ? 'Trabalhando'
+                : ultimaExecucao?.status === 'erro'
+                  ? 'Falha última'
+                  : 'Inativo'}
+            </span>
           </div>
-          <p className="text-[11px] text-slate-500 truncate" title={ultimaExecucao?.etapa_atual || ''}>
-            {ultimaExecucao?.status === 'rodando'
+          <p className="text-[11px] text-[#9CA3AF] truncate">
+            {execucaoAtivaAgora
               ? `Fase: ${ultimaExecucao?.etapa_atual || 'Processando'}`
-              : `Último: ${formatSaoPaulo(ultimaExecucao?.finalizado_em || ultimaExecucao?.iniciado_em)}`}
+              : `Última: ${formatSaoPaulo(ultimaExecucao?.finalizado_em || ultimaExecucao?.iniciado_em)}`}
           </p>
         </div>
 
-        {/* Custo Total USD */}
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-neutral-800 shadow-xs space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-neutral-400 font-semibold">
-            <span>Custo da Última Execução</span>
-            <DollarSign className="w-4 h-4 text-emerald-500" />
+        <div className="bg-[#141417] border border-white/8 rounded-2xl p-5 space-y-2">
+          <div className="flex items-center justify-between text-xs text-[#9CA3AF]">
+            <span>Custo última execução</span>
+            <DollarSign className="w-4 h-4 text-[#52525B]" />
           </div>
-          <div className="text-2xl font-black text-slate-900 dark:text-neutral-100">
-            ${Number(ultimaExecucao?.custo_total_usd || 0).toFixed(4)} <span className="text-xs text-slate-400 font-normal">USD</span>
+          <div className="text-[24px] font-bold font-mono tabular-nums text-[#FAFAFA] tracking-tight">
+            ${Number(ultimaExecucao?.custo_total_usd || 0).toFixed(4)}
           </div>
-          <p className="text-[11px] text-slate-500">
-            Teto diário configurado: <strong>$5.00 USD</strong>
+          <p className="text-[11px] text-[#9CA3AF]">
+            Teto diário: <span className="font-mono tabular-nums text-[#FAFAFA]">$5.00 USD</span>
           </p>
         </div>
 
-        {/* Dias Restantes na Base */}
-        <div className="p-4 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200 dark:border-neutral-800 shadow-xs space-y-2">
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-neutral-400 font-semibold">
-            <span>Autonomia da Base</span>
-            <Database className="w-4 h-4 text-sky-500" />
+        <div className="bg-[#141417] border border-white/8 rounded-2xl p-5 space-y-2">
+          <div className="flex items-center justify-between text-xs text-[#9CA3AF]">
+            <span>Autonomia da base</span>
+            <Database className="w-4 h-4 text-[#52525B]" />
           </div>
-          <div className="text-2xl font-black text-slate-900 dark:text-neutral-100">
-            {typeof diasRestantes === 'number' ? `~${diasRestantes} dias` : 'Calculando...'}
+          <div className="text-[24px] font-bold font-mono tabular-nums text-[#FAFAFA] tracking-tight">
+            ~{diasRestantes} dias
           </div>
-          <p className="text-[11px] text-slate-500">
-            {isBaseAcabando ? (
-              <span className="text-amber-600 font-bold">Abaixo de 5 dias</span>
-            ) : (
-              <span>Capacidade para atender a meta diária</span>
-            )}
+          <p className="text-[11px] text-[#9CA3AF]">
+            <span className="font-mono tabular-nums text-[#FAFAFA]">{escolasDisponiveis}</span>{' '}
+            escolas disponíveis
           </p>
         </div>
       </div>
 
-      {/* Histórico de Execuções */}
-      <div className="bg-white dark:bg-[#121215] border border-slate-200 dark:border-neutral-800 rounded-2xl shadow-xs overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-100 dark:border-neutral-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Clock className="w-4 h-4 text-slate-400" />
-            <h2 className="text-sm font-bold text-slate-800 dark:text-neutral-200">
-              Histórico de Execuções do Robô
-            </h2>
+      {/* HISTÓRICO DE EXECUÇÕES */}
+      <div className="bg-[#141417] border border-white/8 rounded-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-medium text-[#FAFAFA]">Histórico de execuções</h2>
+            <p className="text-[11px] text-[#9CA3AF] mt-0.5">
+              Registro real das execuções do agente minerador e enriquecedor
+            </p>
           </div>
-          <span className="text-xs text-slate-400 dark:text-neutral-500">
-            {historico.length} execuções registradas
+          <span className="text-xs font-mono tabular-nums text-[#9CA3AF]">
+            {historico.length} execuções
           </span>
         </div>
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead>
-              <tr className="border-b border-slate-200/80 dark:border-neutral-800 text-slate-400 dark:text-neutral-500 uppercase tracking-wider text-[10px] bg-slate-50/50 dark:bg-neutral-900/50">
-                <th className="py-3.5 px-6 font-semibold">Início & Fim</th>
-                <th className="py-3.5 px-6 font-semibold">Gatilho</th>
-                <th className="py-3.5 px-6 font-semibold">Status & Etapa</th>
-                <th className="py-3.5 px-6 font-semibold text-center">Leads Entregues</th>
-                <th className="py-3.5 px-6 font-semibold text-right">Custo Estimado</th>
-                <th className="py-3.5 px-6 font-semibold">Mensagem / Diagnóstico</th>
+              <tr className="border-b border-white/8 text-[11px] font-medium text-[#9CA3AF] bg-[#0E0E11]/60">
+                <th className="py-3 px-5 font-medium">Início e fim</th>
+                <th className="py-3 px-4 font-medium">Gatilho</th>
+                <th className="py-3 px-4 font-medium">Status e etapa</th>
+                <th className="py-3 px-4 font-medium text-center">Leads</th>
+                <th className="py-3 px-4 font-medium text-right">Custo</th>
+                <th className="py-3 px-5 font-medium">Resumo</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-neutral-800/80 text-slate-700 dark:text-neutral-300">
+            <tbody className="divide-y divide-white/6">
               {historico.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-slate-400 dark:text-neutral-500">
+                  <td colSpan={6} className="py-12 text-center text-xs text-[#9CA3AF]">
                     Nenhuma execução do robô registrada ainda.
                   </td>
                 </tr>
               ) : (
                 historico.map((exec) => {
-                  const isRodando = exec.status === 'rodando';
+                  const isRodando = isExecucaoAtivaAgora(exec, agora);
                   const isSucesso = exec.status === 'sucesso';
-                  const isErro = exec.status === 'erro';
+                  const isErro = exec.status === 'erro' || (exec.status === 'rodando' && !isRodando);
 
                   return (
-                    <tr key={exec.id} className="hover:bg-slate-50/70 dark:hover:bg-neutral-900/40 transition">
-                      {/* Datas */}
-                      <td className="py-3.5 px-6 whitespace-nowrap">
-                        <div className="font-semibold text-slate-900 dark:text-neutral-100">
+                    <tr key={exec.id} className="hover:bg-[#1A1A1E]/50 transition-colors">
+                      <td className="py-3.5 px-5 whitespace-nowrap">
+                        <div className="font-mono tabular-nums text-xs text-[#FAFAFA]">
                           {formatSaoPaulo(exec.iniciado_em)}
                         </div>
-                        <div className="text-[10px] text-slate-400">
-                          {exec.finalizado_em ? `Fim: ${formatSaoPaulo(exec.finalizado_em)}` : 'Em andamento'}
+                        <div className="font-mono tabular-nums text-[11px] text-[#52525B] mt-0.5">
+                          {exec.finalizado_em ? formatSaoPaulo(exec.finalizado_em) : 'Em andamento'}
                         </div>
                       </td>
 
-                      {/* Gatilho */}
-                      <td className="py-3.5 px-6 whitespace-nowrap">
-                        <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                          exec.gatilho === 'agendado'
-                            ? 'bg-purple-100 text-purple-800 dark:bg-purple-950/70 dark:text-purple-300'
-                            : 'bg-blue-100 text-blue-800 dark:bg-blue-950/70 dark:text-blue-300'
-                        }`}>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#1A1A1E] text-[#9CA3AF] border border-white/8">
                           {exec.gatilho || 'manual'}
                         </span>
                       </td>
 
-                      {/* Status & Etapa */}
-                      <td className="py-3.5 px-6 whitespace-nowrap">
+                      <td className="py-3.5 px-4 whitespace-nowrap">
                         <div className="flex items-center gap-1.5">
                           {isRodando && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-blue-100 text-blue-800 dark:bg-blue-950/80 dark:text-blue-300 animate-pulse">
-                              <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                              Rodando
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10B981]/15 text-[#10B981] border border-[#10B981]/30">
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              Trabalhando
                             </span>
                           )}
                           {isSucesso && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300">
-                              <CheckCircle2 className="w-2.5 h-2.5" />
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/20">
+                              <CheckCircle2 className="w-3 h-3" />
                               Sucesso
                             </span>
                           )}
                           {isErro && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 dark:bg-rose-950/80 dark:text-rose-300">
-                              <AlertCircle className="w-2.5 h-2.5" />
-                              Erro
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#EF4444]/10 text-[#EF4444] border border-[#EF4444]/20">
+                              <AlertCircle className="w-3 h-3" />
+                              {exec.status === 'rodando' ? 'Expirado' : 'Erro'}
                             </span>
                           )}
                         </div>
                         {exec.etapa_atual && (
-                          <div className="text-[11px] text-slate-500 dark:text-neutral-400 mt-1 font-mono">
+                          <div className="text-[11px] text-[#52525B] mt-1 truncate max-w-[200px]">
                             {exec.etapa_atual}
                           </div>
                         )}
                       </td>
 
-                      {/* Leads Entregues */}
-                      <td className="py-3.5 px-6 text-center whitespace-nowrap">
-                        <span className="font-extrabold text-sm text-slate-900 dark:text-neutral-100">
-                          {exec.leads_inseridos}
-                        </span>
-                        <span className="text-[10px] text-slate-400 ml-1">leads</span>
+                      <td className="py-3.5 px-4 text-center whitespace-nowrap font-mono tabular-nums text-xs text-[#FAFAFA]">
+                        {exec.leads_inseridos}
                       </td>
 
-                      {/* Custo USD */}
-                      <td className="py-3.5 px-6 text-right whitespace-nowrap font-mono text-xs">
+                      <td className="py-3.5 px-4 text-right whitespace-nowrap font-mono tabular-nums text-xs text-[#9CA3AF]">
                         ${Number(exec.custo_total_usd || 0).toFixed(4)}
                       </td>
 
-                      {/* Mensagem */}
-                      <td className="py-3.5 px-6 max-w-md">
-                        <p className="text-xs text-slate-600 dark:text-neutral-300 truncate" title={exec.mensagem || ''}>
-                          {exec.mensagem || '-'}
+                      <td className="py-3.5 px-5 max-w-md">
+                        <p
+                          className="text-xs text-[#9CA3AF] truncate"
+                          title={exec.mensagem || ''}
+                        >
+                          {exec.mensagem || '—'}
                         </p>
                       </td>
                     </tr>

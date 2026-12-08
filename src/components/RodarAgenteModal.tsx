@@ -65,19 +65,19 @@ export default function RodarAgenteModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="bg-white dark:bg-[#18181b] border border-slate-200 dark:border-neutral-800 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden animate-in zoom-in-95 duration-150"
+        className="bg-[#141417] border border-white/10 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100 dark:border-neutral-800">
+        <div className="flex items-center justify-between px-5 py-4 border-b border-white/8">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs">
-              <Bot className="w-4 h-4" />
+            <div className="w-8 h-8 rounded-xl bg-[#1A1A1E] border border-white/10 text-[#FAFAFA] flex items-center justify-center">
+              <Bot className="w-4 h-4 text-[#F97316]" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-900 dark:text-neutral-100">
+              <h3 className="text-sm font-semibold text-[#FAFAFA]">
                 Disparar Agente SDR
               </h3>
-              <p className="text-[11px] text-slate-500 dark:text-neutral-400">
+              <p className="text-[11px] text-[#9CA3AF]">
                 Rotina autônoma de prospecção e qualificação
               </p>
             </div>
@@ -85,7 +85,7 @@ export default function RodarAgenteModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-neutral-200 transition cursor-pointer"
+            className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-[#1A1A1E] transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -93,12 +93,12 @@ export default function RodarAgenteModal({
 
         {/* Corpo do Modal */}
         <div className="p-5 space-y-4">
-          <p className="text-xs text-slate-600 dark:text-neutral-300 leading-relaxed">
-            O robô SDR executará o funil de prospecção completo via <strong>GitHub Actions</strong> (enriquecimento por CNPJ/QSA, busca de decisores pedagógicos, verificação de e-mails, cálculo de score e personalização com Claude).
+          <p className="text-xs text-[#9CA3AF] leading-relaxed">
+            O robô SDR executará o funil completo via <strong className="text-[#FAFAFA]">GitHub Actions</strong> (CNPJ/QSA, sites, decisores pedagógicos, verificação de e-mails, score e personalização).
           </p>
 
           {/* Opção de Forçar */}
-          <div className="p-3.5 rounded-xl border border-slate-200 dark:border-neutral-800 bg-slate-50/70 dark:bg-neutral-900/50 space-y-2">
+          <div className="p-3.5 rounded-xl border border-white/8 bg-[#1A1A1E]/70 space-y-2">
             <label className="flex items-start gap-2.5 cursor-pointer">
               <input
                 type="checkbox"
@@ -107,21 +107,21 @@ export default function RodarAgenteModal({
                   setForcar(e.target.checked);
                   setConfirmouForcar(false);
                 }}
-                className="mt-0.5 rounded text-blue-600 focus:ring-blue-500"
+                className="mt-0.5 rounded border-white/20 bg-[#141417] text-white"
               />
               <div>
-                <span className="text-xs font-bold text-slate-800 dark:text-neutral-200">
+                <span className="text-xs font-medium text-[#FAFAFA]">
                   Forçar entrega de novo lote hoje (--forcar)
                 </span>
-                <p className="text-[11px] text-slate-500 dark:text-neutral-400 mt-0.5">
-                  Por padrão, o agente respeita a idempotência e não entrega novos leads se o lote de hoje já foi entregue.
+                <p className="text-[11px] text-[#9CA3AF] mt-0.5">
+                  Por padrão, o agente não entrega novos leads se o lote de hoje já foi entregue.
                 </p>
               </div>
             </label>
 
             {forcar && (
-              <div className="flex items-center gap-2 p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-amber-800 dark:text-amber-300 text-xs font-medium animate-in fade-in duration-150">
-                <ShieldAlert className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div className="flex items-center gap-2 p-2.5 rounded-lg bg-[#F97316]/10 border border-[#F97316]/25 text-[#F97316] text-xs font-medium">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
                 <span>Isso entrega mais 20 leads hoje.</span>
               </div>
             )}
@@ -149,11 +149,11 @@ export default function RodarAgenteModal({
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2.5 px-5 py-3.5 border-t border-slate-100 dark:border-neutral-800 bg-slate-50/50 dark:bg-neutral-900/30">
+        <div className="flex items-center justify-end gap-2.5 px-5 py-3.5 border-t border-white/8 bg-[#0E0E11]/60">
           <button
             type="button"
             onClick={onClose}
-            className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-neutral-300 hover:bg-slate-100 dark:hover:bg-neutral-800 transition cursor-pointer"
+            className="px-3.5 py-1.5 rounded-full text-xs font-medium text-[#9CA3AF] hover:text-white bg-[#1A1A1E] border border-white/8 transition cursor-pointer"
           >
             Fechar
           </button>
@@ -161,7 +161,7 @@ export default function RodarAgenteModal({
             type="button"
             onClick={handleDisparar}
             disabled={isSubmitting}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50 transition shadow-xs cursor-pointer"
+            className="flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold text-black bg-white hover:bg-neutral-200 disabled:opacity-50 transition shadow-xs cursor-pointer"
           >
             {isSubmitting ? (
               <>
@@ -171,7 +171,7 @@ export default function RodarAgenteModal({
             ) : (
               <>
                 <Play className="w-3.5 h-3.5 fill-current" />
-                <span>{forcar ? 'Forçar Entrega Agora' : 'Rodar Agente Agora'}</span>
+                <span>{forcar ? 'Forçar entrega agora' : 'Rodar agente agora'}</span>
               </>
             )}
           </button>

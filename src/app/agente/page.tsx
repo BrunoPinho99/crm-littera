@@ -1,32 +1,39 @@
 import { requireUser } from '@/lib/auth';
-import HeaderNav from '@/components/HeaderNav';
-import { getHistoricoExecucoesAction, getLoteHojeAction, getLastAgentExecution } from '@/actions/leads';
+import {
+  getHistoricoExecucoesAction,
+  getLoteHojeAction,
+  getLastAgentExecution,
+} from '@/actions/leads';
+import { getAgentLiveStatusAction } from '@/actions/dashboard';
 import AgenteClient from './AgenteClient';
 
+export const dynamic = 'force-dynamic';
+
 export const metadata = {
-  title: 'Histórico do Agente SDR | Littera CRM',
-  description: 'Histórico detalhado de execuções, entregas de leads diárias e custos do Agente SDR',
+  title: 'Agente SDR Diário | BDR Flow',
+  description:
+    'Horários de operação, autonomia da base e histórico de execuções do Agente SDR',
 };
 
 export default async function AgentePage() {
   await requireUser();
 
-  const [historico, loteHoje, ultimaExecucao] = await Promise.all([
+  const [historico, loteHoje, ultimaExecucao, liveStatus] = await Promise.all([
     getHistoricoExecucoesAction(50),
     getLoteHojeAction(),
     getLastAgentExecution(),
+    getAgentLiveStatusAction(),
   ]);
 
   return (
-    <main className="min-h-screen bg-slate-50 dark:bg-[#09090b] text-slate-900 dark:text-neutral-100 flex flex-col transition-colors duration-300">
-      <HeaderNav />
-      <div className="flex-1 flex flex-col p-6 max-w-7xl mx-auto w-full">
-        <AgenteClient
-          initialHistorico={historico}
-          initialLoteHoje={loteHoje}
-          initialUltimaExecucao={ultimaExecucao}
-        />
-      </div>
-    </main>
+    <div className="p-4 md:p-6 lg:p-8 max-w-[1560px] w-full mx-auto">
+      <AgenteClient
+        initialHistorico={historico}
+        initialLoteHoje={loteHoje}
+        initialUltimaExecucao={ultimaExecucao}
+        initialAutonomiaDias={liveStatus.autonomiaDias}
+        initialEscolasDisponiveis={liveStatus.escolasDisponiveis}
+      />
+    </div>
   );
 }

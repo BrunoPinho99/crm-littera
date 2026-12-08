@@ -28,6 +28,8 @@ interface SidebarProps {
   isMobileOpen: boolean;
   onCloseMobile: () => void;
   unreadInboxCount?: number;
+  agentWorking?: boolean;
+  agentStatusTitle?: string;
 }
 
 export default function Sidebar({
@@ -35,7 +37,9 @@ export default function Sidebar({
   onToggleCollapse,
   isMobileOpen,
   onCloseMobile,
-  unreadInboxCount = 3,
+  unreadInboxCount = 0,
+  agentWorking = false,
+  agentStatusTitle = 'Ver horários do agente',
 }: SidebarProps) {
   const pathname = usePathname();
   const collapsed = isCollapsed && !isMobileOpen;
@@ -287,8 +291,9 @@ export default function Sidebar({
 
           {/* Card do Usuário */}
           <Link
-            href="/configuracoes"
+            href="/agente"
             onClick={onCloseMobile}
+            title={agentStatusTitle}
             className={`group relative flex items-center rounded-xl transition-all duration-200 ease-out hover:bg-[#111113] ${
               collapsed ? 'justify-center p-1.5' : 'gap-2.5 p-2'
             }`}
@@ -297,7 +302,11 @@ export default function Sidebar({
               <div className="w-8 h-8 rounded-full bg-[#111113] border border-zinc-800/80 text-[#FAFAFA] flex items-center justify-center text-xs font-semibold">
                 BP
               </div>
-              <span className="absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-[#0B0B0C]" />
+              <span
+                className={`absolute bottom-0 right-0 w-2.5 h-2.5 rounded-full ring-2 ring-[#0B0B0C] ${
+                  agentWorking ? 'bg-[#10B981]' : 'bg-zinc-600'
+                }`}
+              />
             </div>
 
             <div
@@ -309,17 +318,31 @@ export default function Sidebar({
                 Bruno Pinho
               </span>
               <div className="flex items-center gap-1.5 whitespace-nowrap">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
-                <span className="text-[11px] text-zinc-400 whitespace-nowrap">
-                  Agente ativo
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    agentWorking ? 'bg-[#10B981] animate-pulse' : 'bg-zinc-600'
+                  }`}
+                />
+                <span
+                  className={`text-[11px] whitespace-nowrap ${
+                    agentWorking ? 'text-[#10B981]' : 'text-zinc-500'
+                  }`}
+                >
+                  {agentWorking ? 'Agente trabalhando' : 'Agente inativo'}
                 </span>
               </div>
             </div>
 
             {collapsed && (
               <span className="pointer-events-none absolute left-[calc(100%+12px)] top-1/2 -translate-y-1/2 z-50 flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#111113] border border-zinc-800/80 text-xs font-medium text-[#FAFAFA] whitespace-nowrap shadow-xl opacity-0 -translate-x-1 group-hover:opacity-100 group-hover:translate-x-0 transition-all duration-150">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                <span>Bruno Pinho · Agente ativo</span>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    agentWorking ? 'bg-[#10B981]' : 'bg-zinc-600'
+                  }`}
+                />
+                <span>
+                  Bruno Pinho · {agentWorking ? 'Agente trabalhando' : 'Agente inativo'}
+                </span>
               </span>
             )}
           </Link>
