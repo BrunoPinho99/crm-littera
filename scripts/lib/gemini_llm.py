@@ -80,17 +80,17 @@ def chamar_gemini_json(
         },
     }
 
-    for tentativa in range(3):
+    for tentativa in range(2):
         try:
             resp = requests.post(
                 GEMINI_ENDPOINT.format(model=model_name),
                 headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
                 json=payload,
-                timeout=60,
+                timeout=25,
             )
-            if resp.status_code in (429, 500, 502, 503, 504) and tentativa < 2:
+            if resp.status_code in (429, 500, 502, 503, 504) and tentativa < 1:
                 import time
-                time.sleep(2 * (tentativa + 1))
+                time.sleep(2)
                 continue
             if resp.status_code != 200:
                 logging.error(f"Gemini API retornou {resp.status_code}: {resp.text[:300]}")
