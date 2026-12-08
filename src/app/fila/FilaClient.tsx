@@ -3,9 +3,9 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import {
-  ArrowLeft,
   Inbox,
   CheckCircle2,
+  AlertCircle,
   Trash2,
   Edit2,
   Play,
@@ -18,6 +18,8 @@ import {
   AtSign,
   Copy,
   ExternalLink,
+  Loader2,
+  X,
 } from 'lucide-react';
 import {
   getFilaEnviosAction,
@@ -48,6 +50,17 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
   const [isApprovingAll, setIsApprovingAll] = useState(false);
   const [isMotorRunning, setIsMotorRunning] = useState(false);
   const [instagramConfirmandoId, setInstagramConfirmandoId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ tipo: 'ok' | 'aviso'; texto: string } | null>(null);
+
+  const [itemEditando, setItemEditando] = useState<FilaItemCompleto | null>(null);
+  const [editPara, setEditPara] = useState('');
+  const [editAssunto, setEditAssunto] = useState('');
+  const [editCorpoTexto, setEditCorpoTexto] = useState('');
+
+  const mostrarFeedback = (texto: string, tipo: 'ok' | 'aviso' = 'ok') => {
+    setFeedback({ tipo, texto });
+    setTimeout(() => setFeedback(null), tipo === 'aviso' ? 6000 : 3500);
+  };
 
   const buildInstagramProfileUrl = (para: string) => {
     const clean = para.trim();
@@ -74,43 +87,6 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
     );
   };
 
-  const handleCopiarDmEAbrirInstagram = async (item: FilaItemCompleto) => {
-    const dmTexto = gerarDmInstagram(item);
-    try {
-      await navigator.clipboard.writeText(dmTexto);
-    } catch {
-      // Ignora erro caso navegador bloqueie clipboard em contexto não-HTTPS
-    }
-    const url = buildInstagramProfileUrl(item.para);
-    window.open(url, '_blank', 'noopener,noreferrer');
-    setInstagramConfirmandoId(item.id);
-  };
-
-  const handleConfirmarInstagramEnviado = async (item: FilaItemCompleto) => {
-    setActionLoadingId(item.id);
-    try {
-      const dmTexto = gerarDmInstagram(item);
-      const res = await concluirEnvioInstagramAction(item.id, dmTexto);
-      if (res.success) {
-        setInstagramConfirmandoId(null);
-        await carregarItens(statusFiltro);
-      } else {
-        alert(`Erro ao concluir passo do Instagram: ${res.error}`);
-      }
-    } catch (err) {
-      console.error(err);
-      alert('Erro ao marcar DM do Instagram como concluída.');
-    } finally {
-      setActionLoadingId(null);
-    }
-  };
-
-  // Estado do item sendo editado
-  const [itemEditando, setItemEditando] = useState<FilaItemCompleto | null>(null);
-  const [editPara, setEditPara] = useState('');
-  const [editAssunto, setEditAssunto] = useState('');
-  const [editCorpoTexto, setEditCorpoTexto] = useState('');
-
   const carregarItens = async (filtro: string) => {
     setLoading(true);
     setStatusFiltro(filtro);
@@ -118,7 +94,8 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
       const data = await getFilaEnviosAction(filtro);
       setItens(data);
     } catch (err) {
-      console.error('Erro ao buscar itens da fila:', err);
+      console.error('Erro ao carregar fila de envios:', err);
+      mostrarFeedback('Não foi possível atualizar a fila de envios.', 'aviso');
     } finally {
       setLoading(false);
     }
@@ -128,63 +105,71 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
     setItemEditando(item);
     setEditPara(item.para);
     setEditAssunto(item.assunto);
-    setEditCorpoTexto(item.corpo_texto);
+    setEditCorpoTexto(item.canal === 'instagram' ? gerarDmInstagram(item) : item.corpo_texto);
   };
 
   const handleSalvarEAprovar = async () => {
-    if (!itemEditando) return;
+    if (!itemEditando || actionLoadingId) return;
     setActionLoadingId(itemEditando.id);
     try {
       const res = await aprovarItemFilaAction(itemEditando.id, {
-        para: editPara,
-        assunto: editAssunto,
-        corpo_texto: editCorpoTexto,
+        para: editPara.trim(),
+        assunto: editAssunto.trim(),
+        corpo_texto: editCorpoTexto.trim(),
       });
-
       if (res.success) {
         setItemEditando(null);
         await carregarItens(statusFiltro);
+        mostrarFeedback('Mensagem salva e aprovada para disparo.');
       } else {
-        alert(`Erro ao aprovar item: ${res.error}`);
+        mostrarFeedback(`Erro ao aprovar: ${res.error}`, 'aviso');
       }
     } catch (err) {
       console.error(err);
-      alert('Erro inesperado ao aprovar item.');
+      mostrarFeedback('Erro interno ao aprovar envio.', 'aviso');
     } finally {
       setActionLoadingId(null);
     }
   };
 
   const handleAprovarDireto = async (id: string) => {
+    if (actionLoadingId) return;
     setActionLoadingId(id);
     try {
       const res = await aprovarItemFilaAction(id);
       if (res.success) {
         await carregarItens(statusFiltro);
+        mostrarFeedback('Envio aprovado.');
       } else {
-        alert(`Erro ao aprovar: ${res.error}`);
+        mostrarFeedback(`Erro ao aprovar: ${res.error}`, 'aviso');
       }
     } catch (err) {
       console.error(err);
-      alert('Erro ao aprovar item.');
+      mostrarFeedback('Erro ao aprovar item.', 'aviso');
     } finally {
       setActionLoadingId(null);
     }
   };
 
   const handleDescartar = async (id: string) => {
-    if (!confirm('Deseja realmente descartar este e-mail? Ele não será enviado e o contato passará para o próximo passo.')) return;
+    if (
+      actionLoadingId ||
+      !confirm('Descartar esta mensagem? Ela não será enviada e o lead avançará para o próximo toque.')
+    ) {
+      return;
+    }
     setActionLoadingId(id);
     try {
       const res = await descartarItemFilaAction(id);
       if (res.success) {
         await carregarItens(statusFiltro);
+        mostrarFeedback('Mensagem descartada.');
       } else {
-        alert(`Erro ao descartar: ${res.error}`);
+        mostrarFeedback(`Erro ao descartar: ${res.error}`, 'aviso');
       }
     } catch (err) {
       console.error(err);
-      alert('Erro ao descartar item.');
+      mostrarFeedback('Erro ao descartar item.', 'aviso');
     } finally {
       setActionLoadingId(null);
     }
@@ -192,228 +177,308 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
 
   const handleAprovarTodos = async () => {
     const pendentes = itens.filter((i) => i.status === 'aguardando_aprovacao');
-    if (pendentes.length === 0) return;
+    if (pendentes.length === 0 || isApprovingAll) return;
 
-    if (!confirm(`Deseja aprovar todos os ${pendentes.length} e-mails pendentes para despacho comercial?`)) return;
+    if (!confirm(`Aprovar todos os ${pendentes.length} itens pendentes para disparo comercial?`)) {
+      return;
+    }
 
     setIsApprovingAll(true);
     try {
       const res = await aprovarTodosFilaAction();
       if (res.success) {
-        alert(`${res.total} e-mail(s) aprovado(s) com sucesso!`);
         await carregarItens(statusFiltro);
+        mostrarFeedback(`${res.total} item(ns) aprovado(s) com sucesso.`);
       } else {
-        alert(`Erro ao aprovar todos: ${res.error}`);
+        mostrarFeedback(`Erro ao aprovar todos: ${res.error}`, 'aviso');
       }
     } catch (err) {
       console.error(err);
-      alert('Erro ao aprovar todos os itens.');
+      mostrarFeedback('Erro ao aprovar todos os itens.', 'aviso');
     } finally {
       setIsApprovingAll(false);
     }
   };
 
   const handleExecutarMotorAgora = async () => {
+    if (isMotorRunning) return;
     setIsMotorRunning(true);
     try {
-      const res = await executarMotorAction(true); // forçar janela para teste
+      const res = await executarMotorAction(true);
+      await carregarItens(statusFiltro);
       if (res.success) {
-        alert(
-          `Motor executado com sucesso!\n\n` +
-            `• Inscrições processadas: ${res.inscricoesProcessadas}\n` +
-            `• Envios realizados agora: ${res.enviosRealizados}\n` +
-            (res.erros.length > 0 ? `\nAvisos:\n${res.erros.join('\n')}` : '')
+        const aviso = res.erros.length > 0 ? ` (${res.erros[0]})` : '';
+        mostrarFeedback(
+          `Motor concluído: ${res.inscricoesProcessadas} inscrições · ${res.enviosRealizados} envio(s).${aviso}`,
+          res.erros.length > 0 ? 'aviso' : 'ok'
         );
-        await carregarItens(statusFiltro);
       } else {
-        alert('Falha na execução do motor.');
+        mostrarFeedback('Falha na execução do motor de sequências.', 'aviso');
       }
     } catch (err) {
       console.error(err);
-      alert('Erro ao rodar motor.');
+      mostrarFeedback('Erro ao rodar motor de sequências.', 'aviso');
     } finally {
       setIsMotorRunning(false);
     }
   };
 
+  const handleCopiarDmEAbrirInstagram = async (item: FilaItemCompleto) => {
+    const dmTexto = gerarDmInstagram(item);
+    try {
+      await navigator.clipboard.writeText(dmTexto);
+    } catch {
+      // Ignora caso o navegador restrinja clipboard fora de foco
+    }
+    const url = buildInstagramProfileUrl(item.para);
+    window.open(url, '_blank', 'noopener,noreferrer');
+    setInstagramConfirmandoId(item.id);
+    mostrarFeedback('DM copiada! Confirme abaixo após enviar no Instagram.');
+  };
+
+  const handleConfirmarInstagramEnviado = async (item: FilaItemCompleto) => {
+    if (actionLoadingId) return;
+    setActionLoadingId(item.id);
+    try {
+      const dmTexto = gerarDmInstagram(item);
+      const res = await concluirEnvioInstagramAction(item.id, dmTexto);
+      if (res.success) {
+        setInstagramConfirmandoId(null);
+        await carregarItens(statusFiltro);
+        mostrarFeedback('DM do Instagram concluída e sequência avançada.');
+      } else {
+        mostrarFeedback(`Erro ao concluir passo do Instagram: ${res.error}`, 'aviso');
+      }
+    } catch (err) {
+      console.error(err);
+      mostrarFeedback('Erro ao marcar DM do Instagram como concluída.', 'aviso');
+    } finally {
+      setActionLoadingId(null);
+    }
+  };
+
   const abas = [
-    { id: 'aguardando_aprovacao', label: 'Aguardando Aprovação' },
-    { id: 'aprovado', label: 'Aprovados para Envio' },
+    { id: 'aguardando_aprovacao', label: 'Aguardando aprovação' },
+    { id: 'aprovado', label: 'Aprovados' },
     { id: 'enviado', label: 'Enviados' },
     { id: 'descartado', label: 'Descartados' },
-    { id: 'erro', label: 'Com Erro' },
+    { id: 'erro', label: 'Com erro' },
     { id: 'todos', label: 'Todos' },
   ];
 
+  const formatStatusBadge = (status: string) => {
+    switch (status) {
+      case 'enviado':
+        return {
+          label: 'Enviado',
+          cls: 'bg-[#10B981]/10 text-[#10B981] border-[#10B981]/25',
+        };
+      case 'aguardando_aprovacao':
+        return {
+          label: 'Aguardando',
+          cls: 'bg-[#F97316]/15 text-[#F97316] border-[#F97316]/30',
+        };
+      case 'aprovado':
+        return {
+          label: 'Aprovado',
+          cls: 'bg-white/10 text-[#FAFAFA] border-white/15',
+        };
+      case 'descartado':
+        return {
+          label: 'Descartado',
+          cls: 'bg-[#1A1A1E] text-[#71717A] border-white/8',
+        };
+      default:
+        return {
+          label: status,
+          cls: 'bg-[#EF4444]/10 text-[#EF4444] border-[#EF4444]/25',
+        };
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0a0a0c] text-slate-900 dark:text-neutral-100 p-6 md:p-10 font-sans">
-      <div className="max-w-6xl mx-auto space-y-8">
-        {/* Top Header */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 dark:text-neutral-400 hover:text-slate-800 dark:hover:text-neutral-200 transition mb-1"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Voltar ao CRM</span>
-            </Link>
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-2xl bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-900/60 text-blue-600 dark:text-blue-400">
-                <Inbox className="w-6 h-6" />
-              </div>
-              <div>
-                <h1 className="text-xl md:text-2xl font-bold tracking-tight">
-                  Fila de Envios & Aprovação
-                </h1>
-                <p className="text-xs text-slate-500 dark:text-neutral-400">
-                  Revise, personalize e aprove cada e-mail antes do disparo comercial autônomo
-                </p>
-              </div>
-            </div>
-          </div>
+    <div className="p-4 md:p-6 lg:p-8 max-w-[1560px] w-full mx-auto space-y-6">
+      {/* Toast Preto e Laranja */}
+      {feedback && (
+        <div
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-[#141417] text-[#FAFAFA] text-xs font-medium shadow-2xl border max-w-[92vw] ${
+            feedback.tipo === 'aviso' ? 'border-[#F97316]/50' : 'border-emerald-500/40'
+          }`}
+        >
+          {feedback.tipo === 'aviso' ? (
+            <AlertCircle className="w-4 h-4 text-[#F97316] shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+          )}
+          <span>{feedback.texto}</span>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="p-1 rounded-lg text-zinc-400 hover:text-white transition cursor-pointer"
+            aria-label="Fechar aviso"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
-          <div className="flex items-center gap-2.5 flex-wrap">
-            <button
-              onClick={handleExecutarMotorAgora}
-              disabled={isMotorRunning}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 dark:bg-neutral-800 hover:bg-slate-200 dark:hover:bg-neutral-700 text-slate-700 dark:text-neutral-300 transition cursor-pointer disabled:opacity-50"
-              title="Executa o motor imediatamente, processando inscrições e disparando aprovados"
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>{isMotorRunning ? 'Executando...' : 'Processar Motor Agora'}</span>
-            </button>
-
-            {statusFiltro === 'aguardando_aprovacao' && itens.length > 0 && (
-              <button
-                onClick={handleAprovarTodos}
-                disabled={isApprovingAll}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm shadow-emerald-600/20 transition cursor-pointer disabled:opacity-50"
-              >
-                <CheckCheck className="w-4 h-4" />
-                <span>{isApprovingAll ? 'Aprovando...' : 'Aprovar Todos os Pendentes'}</span>
-              </button>
-            )}
-          </div>
+      {/* Cabeçalho */}
+      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <h1 className="text-[20px] font-semibold text-[#FAFAFA] tracking-tight">
+            Fila de Envios &amp; Aprovação
+          </h1>
+          <p className="text-xs text-[#9CA3AF]">
+            Revise, edite e aprove cada mensagem (E-mail, WhatsApp ou Instagram DM) antes do disparo comercial.
+          </p>
         </div>
 
-        {/* Abas de Filtro de Status */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1 border-b border-slate-200 dark:border-neutral-800">
-          {abas.map((aba) => (
+        <div className="flex items-center gap-2.5 flex-wrap">
+          <button
+            type="button"
+            onClick={handleExecutarMotorAgora}
+            disabled={isMotorRunning}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#1A1A1E] hover:bg-white/10 text-[#FAFAFA] border border-white/8 transition cursor-pointer disabled:opacity-50"
+            title="Processa inscrições pendentes e dispara itens já aprovados"
+          >
+            {isMotorRunning ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#F97316]" />
+            ) : (
+              <Play className="w-3.5 h-3.5 fill-current text-[#F97316]" />
+            )}
+            <span>{isMotorRunning ? 'Processando...' : 'Processar motor agora'}</span>
+          </button>
+
+          {statusFiltro === 'aguardando_aprovacao' && itens.length > 0 && (
+            <button
+              type="button"
+              onClick={handleAprovarTodos}
+              disabled={isApprovingAll}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold bg-[#F97316] hover:bg-[#EA580C] text-black shadow-xs transition cursor-pointer disabled:opacity-50"
+            >
+              {isApprovingAll ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <CheckCheck className="w-3.5 h-3.5" />
+              )}
+              <span>{isApprovingAll ? 'Aprovando...' : 'Aprovar todos'}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Abas de Filtro */}
+      <div className="flex items-center gap-2 overflow-x-auto border-b border-white/8">
+        {abas.map((aba) => {
+          const ativa = statusFiltro === aba.id;
+          return (
             <button
               key={aba.id}
+              type="button"
               onClick={() => carregarItens(aba.id)}
-              className={`pb-2.5 px-3.5 text-xs font-bold whitespace-nowrap border-b-2 transition cursor-pointer ${
-                statusFiltro === aba.id
-                  ? 'border-blue-600 text-blue-600 dark:text-blue-400 dark:border-blue-400'
-                  : 'border-transparent text-slate-400 hover:text-slate-700 dark:hover:text-neutral-300'
+              className={`pb-2.5 px-3.5 text-xs font-medium whitespace-nowrap border-b-2 transition cursor-pointer ${
+                ativa
+                  ? 'border-[#F97316] text-[#FAFAFA] font-semibold'
+                  : 'border-transparent text-[#9CA3AF] hover:text-[#FAFAFA]'
               }`}
             >
-              {aba.label}
-              {aba.id === 'aguardando_aprovacao' && statusFiltro === aba.id && (
-                <span className="ml-1.5 px-1.5 py-0.2 rounded-full text-[10px] bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 font-mono">
+              <span>{aba.label}</span>
+              {ativa && (
+                <span className="ml-2 px-1.5 py-0.5 rounded-full text-[10px] font-mono tabular-nums bg-[#F97316]/15 text-[#F97316] border border-[#F97316]/25">
                   {itens.length}
                 </span>
               )}
             </button>
-          ))}
-        </div>
+          );
+        })}
+      </div>
 
-        {/* Listagem de Itens */}
-        {loading ? (
-          <div className="p-16 text-center text-slate-400 dark:text-neutral-500 text-xs flex items-center justify-center gap-2">
-            <div className="w-4 h-4 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
-            <span>Atualizando fila de envios...</span>
+      {/* Listagem */}
+      {loading ? (
+        <div className="p-16 text-center text-[#9CA3AF] text-xs flex items-center justify-center gap-2">
+          <Loader2 className="w-4 h-4 text-[#F97316] animate-spin" />
+          <span>Atualizando fila de envios...</span>
+        </div>
+      ) : itens.length === 0 ? (
+        <div className="p-14 text-center bg-[#141417] border border-dashed border-white/10 rounded-2xl space-y-3">
+          <div className="w-11 h-11 mx-auto rounded-2xl bg-[#1A1A1E] border border-white/8 text-[#9CA3AF] flex items-center justify-center">
+            <Inbox className="w-5 h-5" />
           </div>
-        ) : itens.length === 0 ? (
-          <div className="p-16 text-center border-2 border-dashed border-slate-200 dark:border-neutral-800 rounded-2xl space-y-3">
-            <div className="w-12 h-12 mx-auto rounded-2xl bg-slate-100 dark:bg-neutral-900 text-slate-400 flex items-center justify-center">
-              <Inbox className="w-6 h-6" />
-            </div>
-            <div className="space-y-1">
-              <h3 className="text-sm font-bold text-slate-800 dark:text-neutral-200">
-                Nenhum e-mail nesta visualização
-              </h3>
-              <p className="text-xs text-slate-400 max-w-sm mx-auto">
-                Não há itens correspondentes ao filtro &quot;{statusFiltro}&quot;. Inicie sequências nos leads do CRM para alimentar a fila.
-              </p>
-            </div>
-            <Link
-              href="/"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-blue-600 text-white hover:bg-blue-700 transition"
-            >
-              Ir para o CRM
-            </Link>
+          <div className="space-y-1">
+            <h3 className="text-sm font-medium text-[#FAFAFA]">
+              Nenhum envio nesta aba
+            </h3>
+            <p className="text-xs text-[#9CA3AF] max-w-md mx-auto">
+              Selecione escolas com e-mail, WhatsApp ou Instagram em Escolas &amp; Pipeline para iniciar uma cadência e gerar os primeiros toques aqui.
+            </p>
           </div>
-        ) : (
-          <div className="space-y-4">
-            {itens.map((item) => (
+          <Link
+            href="/pipeline"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-[#F97316] hover:bg-[#EA580C] text-black transition"
+          >
+            <span>Ir para Escolas &amp; Pipeline</span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+      ) : (
+        <div className="space-y-3">
+          {itens.map((item) => {
+            const statusMeta = formatStatusBadge(item.status);
+            return (
               <div
                 key={item.id}
-                className="p-5 rounded-2xl bg-white dark:bg-[#121215] border border-slate-200/90 dark:border-neutral-800/90 shadow-xs space-y-4 transition hover:border-slate-300 dark:hover:border-neutral-700"
+                className="p-5 rounded-2xl bg-[#141417] border border-white/8 hover:border-white/15 space-y-4 transition"
               >
                 {/* Header do Card */}
                 <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-                  <div className="space-y-1 min-w-0">
+                  <div className="space-y-1.5 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-bold text-sm text-slate-900 dark:text-neutral-100 flex items-center gap-1.5">
-                        <Building2 className="w-4 h-4 text-slate-400" />
+                      <span className="font-semibold text-sm text-[#FAFAFA] flex items-center gap-1.5">
+                        <Building2 className="w-4 h-4 text-[#F97316]" />
                         {item.escolaNome}
                       </span>
-                      <span className="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/60 dark:border-indigo-800">
-                        Toque {item.passoOrdem} de 5
+
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono tabular-nums bg-[#1A1A1E] text-[#9CA3AF] border border-white/8">
+                        Toque {item.passoOrdem}
                       </span>
+
                       {item.canal === 'whatsapp' ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/25">
                           <MessageCircle className="w-3 h-3" />
                           WhatsApp
                         </span>
                       ) : item.canal === 'instagram' ? (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-pink-500/15 text-pink-600 dark:text-pink-400 border border-pink-500/30">
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[#F97316]/15 text-[#F97316] border border-[#F97316]/30">
                           <AtSign className="w-3 h-3" />
                           Instagram DM
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/25">
-                          <Mail className="w-3 h-3" />
+                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-white/5 text-[#FAFAFA] border border-white/10">
+                          <Mail className="w-3 h-3 text-[#9CA3AF]" />
                           E-mail
                         </span>
                       )}
+
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold ${
-                          item.status === 'enviado'
-                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
-                            : item.status === 'aguardando_aprovacao'
-                            ? 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
-                            : item.status === 'aprovado'
-                            ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
-                            : 'bg-rose-100 text-rose-800 dark:bg-rose-950 dark:text-rose-300'
-                        }`}
+                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-medium border ${statusMeta.cls}`}
                       >
-                        {item.status}
+                        {statusMeta.label}
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-neutral-400 flex-wrap">
+                    <div className="flex items-center gap-3 text-xs text-[#9CA3AF] flex-wrap">
                       <span className="flex items-center gap-1">
-                        <User className="w-3.5 h-3.5 text-slate-400" />
-                        {item.contatoNome || 'Contato da Escola'} {item.contatoCargo ? `(${item.contatoCargo})` : ''}
+                        <User className="w-3.5 h-3.5 text-[#52525B]" />
+                        {item.contatoNome || 'Contato da Escola'}
+                        {item.contatoCargo ? ` (${item.contatoCargo})` : ''}
                       </span>
-                      <span>•</span>
-                      <span className="flex items-center gap-1 font-mono text-[11px]">
-                        {item.canal === 'whatsapp' ? (
-                          <MessageCircle className="w-3.5 h-3.5 text-emerald-500" />
-                        ) : item.canal === 'instagram' ? (
-                          <AtSign className="w-3.5 h-3.5 text-pink-500" />
-                        ) : (
-                          <Mail className="w-3.5 h-3.5 text-slate-400" />
-                        )}
+                      <span className="text-[#52525B]">·</span>
+                      <span className="flex items-center gap-1 font-mono text-[11px] text-[#FAFAFA]">
                         {item.para}
                       </span>
-                      <span>•</span>
-                      <span className="flex items-center gap-1 text-[11px]">
-                        <Clock className="w-3.5 h-3.5 text-slate-400" />
-                        Agendado:{' '}
+                      <span className="text-[#52525B]">·</span>
+                      <span className="flex items-center gap-1 font-mono tabular-nums text-[11px]">
+                        <Clock className="w-3.5 h-3.5 text-[#52525B]" />
                         {new Date(item.agendado_para).toLocaleString('pt-BR', {
                           timeZone: 'America/Sao_Paulo',
                           day: '2-digit',
@@ -421,37 +486,40 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
                           hour: '2-digit',
                           minute: '2-digit',
                         })}{' '}
-                        (Brasília)
+                        BRT
                       </span>
                     </div>
                   </div>
 
-                  {/* Ações por Item */}
+                  {/* Ações */}
                   <div className="flex items-center gap-2 self-end sm:self-center flex-wrap">
                     {item.canal === 'instagram' &&
                       (item.status === 'aguardando_aprovacao' || item.status === 'aprovado') && (
                         <>
                           <button
+                            type="button"
                             onClick={() => handleAbrirEdicao(item)}
                             disabled={actionLoadingId === item.id}
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-neutral-800 hover:bg-slate-200 dark:hover:bg-neutral-700 text-slate-700 dark:text-neutral-300 transition cursor-pointer"
+                            className="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium bg-[#1A1A1E] hover:bg-white/10 text-[#FAFAFA] border border-white/8 transition cursor-pointer"
                           >
-                            <Edit2 className="w-3.5 h-3.5" />
+                            <Edit2 className="w-3.5 h-3.5 text-[#9CA3AF]" />
                             <span>Editar</span>
                           </button>
                           <button
+                            type="button"
                             onClick={() => handleCopiarDmEAbrirInstagram(item)}
                             disabled={actionLoadingId === item.id}
-                            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-pink-600 hover:bg-pink-700 text-white shadow-xs transition cursor-pointer"
+                            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#F97316] hover:bg-[#EA580C] text-black transition cursor-pointer"
                           >
                             <Copy className="w-3.5 h-3.5" />
                             <span>Copiar DM e Abrir Instagram</span>
                             <ExternalLink className="w-3 h-3" />
                           </button>
                           <button
+                            type="button"
                             onClick={() => handleDescartar(item.id)}
                             disabled={actionLoadingId === item.id}
-                            className="p-1.5 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition cursor-pointer"
+                            className="p-2 rounded-full text-[#9CA3AF] hover:text-[#EF4444] hover:bg-[#EF4444]/10 transition cursor-pointer"
                             title="Descartar este envio"
                           >
                             <Trash2 className="w-4 h-4" />
@@ -462,25 +530,28 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
                     {item.canal !== 'instagram' && item.status === 'aguardando_aprovacao' && (
                       <>
                         <button
+                          type="button"
                           onClick={() => handleAbrirEdicao(item)}
                           disabled={actionLoadingId === item.id}
-                          className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-neutral-800 hover:bg-slate-200 dark:hover:bg-neutral-700 text-slate-700 dark:text-neutral-300 transition cursor-pointer"
+                          className="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium bg-[#1A1A1E] hover:bg-white/10 text-[#FAFAFA] border border-white/8 transition cursor-pointer"
                         >
-                          <Edit2 className="w-3.5 h-3.5" />
+                          <Edit2 className="w-3.5 h-3.5 text-[#9CA3AF]" />
                           <span>Editar</span>
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleAprovarDireto(item.id)}
                           disabled={actionLoadingId === item.id}
-                          className="flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-xs transition cursor-pointer"
+                          className="flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white hover:bg-neutral-200 text-black transition cursor-pointer disabled:opacity-50"
                         >
                           <CheckCircle2 className="w-3.5 h-3.5" />
                           <span>Aprovar</span>
                         </button>
                         <button
+                          type="button"
                           onClick={() => handleDescartar(item.id)}
                           disabled={actionLoadingId === item.id}
-                          className="p-1.5 rounded-xl text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition cursor-pointer"
+                          className="p-2 rounded-full text-[#9CA3AF] hover:text-[#EF4444] hover:bg-[#EF4444]/10 transition cursor-pointer"
                           title="Descartar este envio"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -490,17 +561,17 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
                   </div>
                 </div>
 
-                {/* Confirmação de Envio Semi-Automático no Instagram */}
+                {/* Confirmação Instagram */}
                 {instagramConfirmandoId === item.id && (
-                  <div className="p-3.5 rounded-xl bg-pink-500/10 border border-pink-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <span className="text-pink-700 dark:text-pink-200 font-medium">
+                  <div className="p-3.5 rounded-xl bg-[#F97316]/10 border border-[#F97316]/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                    <span className="text-[#FAFAFA] font-medium">
                       DM copiada para a área de transferência e perfil aberto! Já enviou no Instagram?
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => setInstagramConfirmandoId(null)}
-                        className="px-3 py-1.5 rounded-lg text-xs font-medium text-slate-600 dark:text-neutral-300 hover:bg-slate-200/60 dark:hover:bg-neutral-800 cursor-pointer"
+                        className="px-3 py-1.5 rounded-full text-xs font-medium text-[#9CA3AF] hover:text-white bg-[#1A1A1E] border border-white/8 cursor-pointer"
                       >
                         Ainda não
                       </button>
@@ -508,7 +579,7 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
                         type="button"
                         onClick={() => handleConfirmarInstagramEnviado(item)}
                         disabled={actionLoadingId === item.id}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer disabled:opacity-50"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#10B981] hover:bg-[#059669] text-black cursor-pointer disabled:opacity-50"
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
                         <span>Marcar como concluído</span>
@@ -518,120 +589,136 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
                 )}
 
                 {/* Prévia do Conteúdo */}
-                <div className="p-3.5 rounded-xl bg-slate-50/70 dark:bg-neutral-900/50 border border-slate-200/60 dark:border-neutral-800/60 space-y-2">
+                <div className="p-4 rounded-xl bg-[#0E0E11] border border-white/6 space-y-2">
                   {item.canal !== 'whatsapp' && item.canal !== 'instagram' && (
                     <div className="text-xs">
-                      <span className="text-slate-400 font-mono text-[10px] uppercase block">Assunto</span>
-                      <span className="font-bold text-slate-800 dark:text-neutral-200">{item.assunto}</span>
+                      <span className="text-[#52525B] text-[10px] font-medium uppercase tracking-wider block">
+                        Assunto
+                      </span>
+                      <span className="font-semibold text-[#FAFAFA]">{item.assunto}</span>
                     </div>
                   )}
                   <div className="text-xs">
-                    <span className="text-slate-400 font-mono text-[10px] uppercase block">
+                    <span className="text-[#52525B] text-[10px] font-medium uppercase tracking-wider block mb-1">
                       {item.canal === 'whatsapp'
                         ? 'Mensagem WhatsApp'
                         : item.canal === 'instagram'
-                        ? 'DM do Instagram (sem menção a I.A.)'
-                        : 'Corpo'}
+                          ? 'DM do Instagram'
+                          : 'Corpo'}
                     </span>
-                    <p className="text-slate-600 dark:text-neutral-300 whitespace-pre-line leading-relaxed font-sans text-xs">
+                    <p className="text-[#9CA3AF] whitespace-pre-line leading-relaxed text-xs">
                       {item.canal === 'instagram' ? gerarDmInstagram(item) : item.corpo_texto}
                     </p>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        )}
 
-        {/* Modal de Edição de E-mail da Fila */}
-        {itemEditando && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-            <div className="bg-white dark:bg-[#121215] border border-slate-200 dark:border-neutral-800 rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-              <div className="p-5 border-b border-slate-100 dark:border-neutral-800 flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-bold text-slate-900 dark:text-neutral-100">
-                    {itemEditando.canal === 'whatsapp'
-                      ? 'Revisar & Personalizar WhatsApp'
-                      : 'Revisar & Personalizar E-mail'}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-neutral-400">
-                    {itemEditando.escolaNome} • Toque {itemEditando.passoOrdem}
-                  </p>
-                </div>
-                <button
-                  onClick={() => setItemEditando(null)}
-                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-neutral-300"
-                >
-                  ✕
-                </button>
-              </div>
-
-              <div className="p-6 overflow-y-auto space-y-4 text-xs flex-1">
-                <div>
-                  <label className="font-bold text-slate-700 dark:text-neutral-300 block mb-1">
-                    {itemEditando.canal === 'whatsapp'
-                      ? 'Destinatário (WhatsApp · DDI+DDD+Número)'
-                      : 'Destinatário (E-mail)'}
-                  </label>
-                  <input
-                    type={itemEditando.canal === 'whatsapp' ? 'text' : 'email'}
-                    value={editPara}
-                    onChange={(e) => setEditPara(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-slate-900 dark:text-neutral-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500 font-mono text-xs"
-                  />
-                </div>
-
-                {itemEditando.canal !== 'whatsapp' && (
-                  <div>
-                    <label className="font-bold text-slate-700 dark:text-neutral-300 block mb-1">
-                      Assunto do E-mail
-                    </label>
-                    <input
-                      type="text"
-                      value={editAssunto}
-                      onChange={(e) => setEditAssunto(e.target.value)}
-                      className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-slate-900 dark:text-neutral-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500 text-xs"
-                    />
+                {item.erro && (
+                  <div className="flex items-center gap-2 text-xs text-[#F97316] bg-[#F97316]/10 border border-[#F97316]/25 rounded-xl px-3 py-2">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{item.erro}</span>
                   </div>
                 )}
+              </div>
+            );
+          })}
+        </div>
+      )}
 
+      {/* Modal de Edição */}
+      {itemEditando && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-xs">
+          <div className="bg-[#141417] border border-white/10 rounded-2xl max-w-2xl w-full shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+            <div className="p-5 border-b border-white/8 flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-[#FAFAFA]">
+                  {itemEditando.canal === 'whatsapp'
+                    ? 'Revisar e personalizar WhatsApp'
+                    : itemEditando.canal === 'instagram'
+                      ? 'Revisar DM do Instagram'
+                      : 'Revisar e personalizar E-mail'}
+                </h3>
+                <p className="text-xs text-[#9CA3AF] mt-0.5">
+                  {itemEditando.escolaNome} · Toque {itemEditando.passoOrdem}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setItemEditando(null)}
+                className="p-1.5 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-[#1A1A1E] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-4 text-xs flex-1">
+              <div>
+                <label className="font-medium text-[#9CA3AF] block mb-1.5">
+                  {itemEditando.canal === 'whatsapp'
+                    ? 'Destinatário (WhatsApp · DDI+DDD+Número)'
+                    : itemEditando.canal === 'instagram'
+                      ? 'Perfil do Instagram (@handle)'
+                      : 'Destinatário (E-mail)'}
+                </label>
+                <input
+                  type={itemEditando.canal === 'email' ? 'email' : 'text'}
+                  value={editPara}
+                  onChange={(e) => setEditPara(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-white/8 bg-[#1A1A1E] text-[#FAFAFA] focus:outline-hidden focus:border-[#F97316]/60 font-mono text-xs"
+                />
+              </div>
+
+              {itemEditando.canal === 'email' && (
                 <div>
-                  <label className="font-bold text-slate-700 dark:text-neutral-300 block mb-1">
-                    {itemEditando.canal === 'whatsapp'
-                      ? 'Mensagem de WhatsApp'
-                      : 'Corpo da Mensagem (Texto Simples)'}
+                  <label className="font-medium text-[#9CA3AF] block mb-1.5">
+                    Assunto do E-mail
                   </label>
-                  <textarea
-                    rows={10}
-                    value={editCorpoTexto}
-                    onChange={(e) => setEditCorpoTexto(e.target.value)}
-                    className="w-full px-3 py-2.5 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-900 text-slate-900 dark:text-neutral-100 focus:outline-hidden focus:ring-2 focus:ring-blue-500 leading-relaxed font-sans text-xs resize-y"
+                  <input
+                    type="text"
+                    value={editAssunto}
+                    onChange={(e) => setEditAssunto(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-white/8 bg-[#1A1A1E] text-[#FAFAFA] focus:outline-hidden focus:border-[#F97316]/60 text-xs"
                   />
                 </div>
-              </div>
+              )}
 
-              <div className="p-4 border-t border-slate-100 dark:border-neutral-800 bg-slate-50/50 dark:bg-neutral-900/40 flex items-center justify-end gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setItemEditando(null)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-neutral-400 hover:bg-slate-100 dark:hover:bg-neutral-800 transition"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={handleSalvarEAprovar}
-                  disabled={actionLoadingId === itemEditando.id}
-                  className="flex items-center gap-1.5 px-5 py-2 rounded-xl text-xs font-bold bg-blue-600 hover:bg-blue-700 text-white shadow-sm transition disabled:opacity-50"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Salvar Alterações & Aprovar</span>
-                </button>
+              <div>
+                <label className="font-medium text-[#9CA3AF] block mb-1.5">
+                  {itemEditando.canal === 'whatsapp'
+                    ? 'Mensagem de WhatsApp'
+                    : itemEditando.canal === 'instagram'
+                      ? 'Texto da DM'
+                      : 'Corpo da Mensagem'}
+                </label>
+                <textarea
+                  rows={10}
+                  value={editCorpoTexto}
+                  onChange={(e) => setEditCorpoTexto(e.target.value)}
+                  className="w-full px-3 py-2.5 rounded-xl border border-white/8 bg-[#1A1A1E] text-[#FAFAFA] focus:outline-hidden focus:border-[#F97316]/60 leading-relaxed text-xs resize-y"
+                />
               </div>
             </div>
+
+            <div className="p-4 border-t border-white/8 bg-[#0E0E11]/60 flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setItemEditando(null)}
+                className="px-4 py-1.5 rounded-full text-xs font-medium text-[#9CA3AF] hover:text-white bg-[#1A1A1E] border border-white/8 transition cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleSalvarEAprovar}
+                disabled={actionLoadingId === itemEditando.id}
+                className="flex items-center gap-1.5 px-5 py-1.5 rounded-full text-xs font-semibold bg-[#F97316] hover:bg-[#EA580C] text-black shadow-sm transition cursor-pointer disabled:opacity-50"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>Salvar e aprovar</span>
+              </button>
+            </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   );
 }

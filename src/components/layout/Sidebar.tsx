@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   Kanban,
   Workflow,
+  ListChecks,
   Inbox,
   Settings,
   PanelLeftClose,
@@ -60,6 +61,11 @@ export default function Sidebar({
       href: '/cadencias',
       label: 'Cadências',
       icon: Workflow,
+    },
+    {
+      href: '/fila',
+      label: 'Fila de Envios',
+      icon: ListChecks,
     },
     {
       href: '/inbox',

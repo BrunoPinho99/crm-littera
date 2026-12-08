@@ -1,9 +1,8 @@
 name: Automação de Campanhas e Disparos
 
 on:
-  schedule:
-    # A cada 30 minutos em dias úteis (Segunda a Sexta), das 08h às 18h de Brasília (11h às 21h UTC)
-    - cron: '*/30 11-21 * * 1-5'
+  # Sem agendamento: o cron de sequências roda 1x por dia útil pela Vercel (vercel.json, 09:00 BRT).
+  # Este workflow fica apenas para disparo manual em Actions → Run workflow.
   workflow_dispatch:
     inputs:
       forcar_janela:

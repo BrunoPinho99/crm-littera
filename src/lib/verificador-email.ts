@@ -96,11 +96,13 @@ export async function verificarEmail(email: string): Promise<ResultadoVerificaca
   const apiKey = (process.env.EMAIL_VERIFIER_API_KEY || '').trim();
 
   if (!apiKey) {
+    // Mesmo critério do scripts/lib/verificador_email.py: sem provedor pago,
+    // sintaxe RFC + MX ativo bastam para liberar o envio.
     return {
-      status: 'desconhecido',
-      sub_status: 'sem_chave_api',
+      status: 'valido',
+      sub_status: 'mx_dns_valido',
       provedor: 'local',
-      bruto: { aviso: 'EMAIL_VERIFIER_API_KEY não configurada' },
+      bruto: { aviso: 'EMAIL_VERIFIER_API_KEY não configurada; validado por sintaxe RFC e MX' },
       email_generico: emailGenerico,
       custo_usd: 0,
     };
@@ -206,7 +208,8 @@ export async function verificarEmailComCache(
       .gte('verificado_em', limite90Dias)
       .maybeSingle();
 
-    if (cached) {
+    // Resultados antigos "sem_chave_api" eram falsos negativos: verifica de novo
+    if (cached && cached.sub_status !== 'sem_chave_api') {
       return {
         status: cached.status as EmailStatus,
         sub_status: cached.sub_status,

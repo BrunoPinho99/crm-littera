@@ -157,7 +157,7 @@ describe('executarMotorSequencias (src/lib/sequencias/motor.ts)', () => {
     expect(updateMock).toHaveBeenCalledWith(
       expect.objectContaining({
         status: 'cancelada',
-        motivo_cancelamento: 'escola_status_respondido',
+        motivo_fim: 'escola_status_respondido',
       })
     );
   });

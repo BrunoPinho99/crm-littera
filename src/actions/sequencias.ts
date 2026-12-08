@@ -55,28 +55,36 @@ export async function iniciarSequencia(
 
     const listaContatos: Contato[] = (contatos as Contato[]) || [];
 
-    // Se não há contatos com e-mail, verifica se a escola possui email_geral para criar contato padrão
-    if (listaContatos.length === 0 || !listaContatos.some((c) => Boolean(c.email))) {
+    // Se nenhum contato tem e-mail, usa o e-mail institucional (email_geral) da escola como contato
+    if (!listaContatos.some((c) => Boolean(c.email))) {
       const { data: escolaData } = await supabaseAdmin
         .from('escolas')
         .select('id, nome, email_geral, email_geral_status')
         .eq('id', escolaId)
         .maybeSingle();
 
-      if (escolaData?.email_geral) {
-        const { data: novoContato } = await supabaseAdmin
+      const emailGeral = escolaData?.email_geral?.trim().toLowerCase();
+      if (emailGeral) {
+        const jaTemPrincipal = listaContatos.some((c) => c.principal);
+        const { data: novoContato, error: novoContatoErr } = await supabaseAdmin
           .from('contatos')
           .insert({
             escola_id: escolaId,
-            nome: 'Equipe / Secretaria Pedagógica',
+            nome: null,
             cargo: 'Contato Institucional',
-            email: escolaData.email_geral,
-            email_status: escolaData.email_geral_status || 'valido',
-            principal: true,
+            tipo: 'secretaria',
+            email: emailGeral,
+            email_status: escolaData?.email_geral_status || 'nao_verificado',
+            fonte: 'site',
+            principal: !jaTemPrincipal,
           })
           .select()
           .single();
 
+        if (novoContatoErr) {
+          console.error('Erro ao criar contato institucional:', novoContatoErr);
+          return { success: false, error: `Não foi possível criar o contato institucional: ${novoContatoErr.message}` };
+        }
         if (novoContato) {
           listaContatos.push(novoContato as Contato);
         }
@@ -85,6 +93,23 @@ export async function iniciarSequencia(
 
     if (listaContatos.length === 0) {
       return { success: false, error: 'Escola sem contatos ou e-mail cadastrados.' };
+    }
+
+    // Verifica na hora (sintaxe + MX) os e-mails que ainda não passaram pela verificação
+    const { verificarEmailComCache } = await import('@/lib/verificador-email');
+    for (const c of listaContatos) {
+      if (!c.email || c.descadastrado) continue;
+      if (c.email_status && c.email_status !== 'nao_verificado' && c.email_status !== 'desconhecido') continue;
+      try {
+        const verif = await verificarEmailComCache(c.email);
+        c.email_status = verif.status;
+        await supabaseAdmin
+          .from('contatos')
+          .update({ email_status: verif.status, email_verificado_em: new Date().toISOString() })
+          .eq('id', c.id);
+      } catch (errVerif) {
+        console.warn(`Falha ao verificar ${c.email}:`, errVerif);
+      }
     }
 
     let contatoAlvo: Contato | null = null;
@@ -668,12 +693,16 @@ export async function concluirEnvioInstagramAction(
 
   const { data: item, error: fetchErr } = await supabaseAdmin
     .from('fila_envios')
-    .select('id, inscricao_id, contato_id, para, corpo_texto, inscricoes(escola_id)')
+    .select('id, inscricao_id, contato_id, para, corpo_texto, status, inscricoes(escola_id, sequencia_id, status), sequencia_passos(ordem)')
     .eq('id', filaId)
     .single();
 
   if (fetchErr || !item) {
     return { success: false, error: fetchErr?.message || 'Item da fila não encontrado.' };
+  }
+
+  if (item.status === 'enviado') {
+    return { success: true };
   }
 
   const nowIso = new Date().toISOString();
@@ -692,8 +721,29 @@ export async function concluirEnvioInstagramAction(
     return { success: false, error: updateErr.message };
   }
 
-  const escolaId = (item.inscricoes as unknown as { escola_id?: string } | null)?.escola_id;
+  const inscricaoRel = item.inscricoes as unknown as
+    | { escola_id?: string; sequencia_id?: string; status?: string }
+    | null;
+  const passoRel = item.sequencia_passos as unknown as { ordem?: number } | null;
+  const escolaId = inscricaoRel?.escola_id;
+
+  // Avança a sequência para o próximo toque (sem isso o motor recriaria a mesma DM todo dia)
+  if (inscricaoRel?.sequencia_id && inscricaoRel.status === 'ativa' && passoRel?.ordem) {
+    const { avancarInscricaoAposEnvio } = await import('@/lib/sequencias/motor');
+    await avancarInscricaoAposEnvio({
+      inscricaoId: item.inscricao_id,
+      sequenciaId: inscricaoRel.sequencia_id,
+      ordemAtual: passoRel.ordem,
+    });
+  }
+
   if (escolaId) {
+    await supabaseAdmin
+      .from('escolas')
+      .update({ status_funil: 'contato_enviado', ultima_interacao: nowIso })
+      .eq('id', escolaId)
+      .in('status_funil', ['novo', 'em_sequencia']);
+
     await supabaseAdmin.from('interacoes').insert({
       escola_id: escolaId,
       contato_id: item.contato_id,

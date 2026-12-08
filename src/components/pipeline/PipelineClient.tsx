@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   Search,
   Kanban,
@@ -8,6 +9,8 @@ import {
   Play,
   Sparkles,
   CheckCircle2,
+  AlertCircle,
+  Loader2,
   CheckCheck,
   X,
   Mail,
@@ -62,10 +65,15 @@ export default function PipelineClient({
   const [activeSchoolId, setActiveSchoolId] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [toastErro, setToastErro] = useState(false);
+  const [toastHref, setToastHref] = useState<string | null>(null);
+  const [isStarting, setIsStarting] = useState(false);
 
-  const showToast = (message: string) => {
+  const showToast = (message: string, erro = false, href: string | null = null) => {
     setToast(message);
-    setTimeout(() => setToast(null), 2800);
+    setToastErro(erro);
+    setToastHref(href);
+    setTimeout(() => setToast(null), erro ? 7000 : href ? 5000 : 2800);
   };
 
   const counts = useMemo(() => {
@@ -143,61 +151,83 @@ export default function PipelineClient({
     }
   };
 
-  const handleStartProspectingForIds = async (ids: string[]) => {
-    if (ids.length === 0) return;
-    const cadence = cadences.find((c) => c.id === selectedCadenceId) || cadences[0];
-    const nowIso = new Date().toISOString();
+  const handleStartProspectingForIds = async (requestedIds: string[]) => {
+    if (requestedIds.length === 0 || isStarting) return;
+    setIsStarting(true);
+    try {
+      const cadence = cadences.find((c) => c.id === selectedCadenceId) || cadences[0];
+      showToast(
+        requestedIds.length === 1 ? 'Iniciando sequência…' : `Iniciando sequência para ${requestedIds.length} escolas…`
+      );
 
-    setSchools((prev) =>
-      prev.map((school) => {
-        if (!ids.includes(school.id)) return school;
-        const primary =
-          school.decision_makers.find((d) => d.is_primary) || school.decision_makers[0];
-        const firstMsg = primary
-          ? [
-              {
-                id: `msg-${Date.now()}-${school.id}`,
-                school_id: school.id,
-                decision_maker_id: primary.id,
-                channel: (primary.email ? 'email' : 'whatsapp') as 'email' | 'whatsapp',
-                direction: 'outbound' as const,
-                sender_type: 'agent' as const,
-                subject: primary.email
-                  ? `Correção de redações ENEM na ${school.name}`
-                  : null,
-                body: `Escola inscrita na cadência "${cadence.name}" para ${primary.full_name}.`,
-                delivery_status: 'sent' as const,
-                opened_count: 0,
-                created_at: nowIso,
-              },
-            ]
-          : [];
+      // Primeiro inscreve de verdade; só depois atualiza a tela com o que deu certo
+      const resultado = await updatePipelineSchoolStageAction({
+        schoolIds: requestedIds,
+        newStatus: 'na_cadencia',
+        oldStatus: 'minerada',
+        cadenceId: cadence.id,
+        stepLabel: 'Na fila do 1º toque',
+      });
+      const falhas = new Set(resultado.failedIds || []);
+      const ids = requestedIds.filter((id) => !falhas.has(id));
+      const nowIso = new Date().toISOString();
 
-        return {
-          ...school,
-          status: 'na_cadencia',
-          cadence_id: cadence.id,
-          current_step_label: '1º toque disparado pelo agente',
-          last_activity_at: nowIso,
-          messages: [...school.messages, ...firstMsg],
-        };
-      })
-    );
+      setSchools((prev) =>
+        prev.map((school) => {
+          if (!ids.includes(school.id)) return school;
+          const primary =
+            school.decision_makers.find((d) => d.is_primary) || school.decision_makers[0];
+          const firstMsg = primary
+            ? [
+                {
+                  id: `msg-${Date.now()}-${school.id}`,
+                  school_id: school.id,
+                  decision_maker_id: primary.id,
+                  channel: (primary.email ? 'email' : 'whatsapp') as 'email' | 'whatsapp',
+                  direction: 'outbound' as const,
+                  sender_type: 'agent' as const,
+                  subject: primary.email
+                    ? `Correção de redações ENEM na ${school.name}`
+                    : null,
+                  body: `Escola inscrita na cadência "${cadence.name}" para ${primary.full_name}.`,
+                  delivery_status: 'sent' as const,
+                  opened_count: 0,
+                  created_at: nowIso,
+                },
+              ]
+            : [];
 
-    setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
-    showToast(
-      ids.length === 1
-        ? `Prospecção iniciada (${cadence.name}).`
-        : `Prospecção iniciada para ${ids.length} escolas.`
-    );
+          return {
+            ...school,
+            status: 'na_cadencia',
+            cadence_id: cadence.id,
+            current_step_label: 'Na fila do 1º toque',
+            last_activity_at: nowIso,
+            messages: [...school.messages, ...firstMsg],
+          };
+        })
+      );
 
-    await updatePipelineSchoolStageAction({
-      schoolIds: ids,
-      newStatus: 'na_cadencia',
-      oldStatus: 'minerada',
-      cadenceId: cadence.id,
-      stepLabel: '1º toque disparado pelo agente',
-    });
+      setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
+
+      if (falhas.size === 0) {
+        showToast(
+          ids.length === 1
+            ? `Sequência iniciada (${cadence.name}). Revise o 1º toque na Fila.`
+            : `Sequência iniciada para ${ids.length} escolas. Os toques estão na Fila.`,
+          false,
+          '/fila'
+        );
+      } else {
+        const motivo = resultado.errors?.[0] || resultado.error || 'motivo desconhecido';
+        showToast(
+          `${ids.length} iniciada(s), ${falhas.size} não iniciada(s): ${motivo}`,
+          true
+        );
+      }
+    } finally {
+      setIsStarting(false);
+    }
   };
 
   const handleMarkContactedForIds = async (ids: string[]) => {
@@ -268,12 +298,21 @@ export default function PipelineClient({
       showToast(`${existing.name} reativada para Mineradas.`);
     }
 
-    await updatePipelineSchoolStageAction({
+    const resultado = await updatePipelineSchoolStageAction({
       schoolIds: [schoolId],
       newStatus: targetStatus,
       oldStatus: existing.status,
       stepLabel: stepLabels[targetStatus],
     });
+
+    if (!resultado.success) {
+      // Desfaz a mudança otimista: o banco não aceitou
+      setSchools((prev) => prev.map((s) => (s.id === schoolId ? existing : s)));
+      showToast(
+        `Não foi possível mover ${existing.name}: ${resultado.errors?.[0] || resultado.error || 'erro desconhecido'}`,
+        true
+      );
+    }
   };
 
   const handleCopy = (value: string, label: string) => {
@@ -285,11 +324,36 @@ export default function PipelineClient({
 
   return (
     <div className="p-4 md:p-6 max-w-[1640px] w-full mx-auto space-y-5 relative">
-      {/* Toast */}
+      {/* Toast no padrão Preto e Laranja */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 flex items-center gap-2 px-4 py-2.5 rounded-full bg-emerald-500 text-black text-xs font-semibold shadow-2xl">
-          <CheckCircle2 className="w-4 h-4" />
-          <span>{toast}</span>
+        <div
+          className={`fixed bottom-5 right-5 z-50 flex items-center gap-2.5 px-4 py-2.5 rounded-2xl bg-[#141417] text-[#FAFAFA] text-xs font-medium shadow-2xl max-w-[92vw] border ${
+            toastErro ? 'border-[#F97316]/50' : 'border-emerald-500/40'
+          }`}
+        >
+          {toastErro ? (
+            <AlertCircle className="w-4 h-4 text-[#F97316] shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 text-[#10B981] shrink-0" />
+          )}
+          <span className="leading-snug">{toast}</span>
+          {toastHref && (
+            <Link
+              href={toastHref}
+              className="ml-1 inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F97316] hover:bg-[#EA580C] text-black text-[11px] font-semibold whitespace-nowrap transition"
+            >
+              <span>Abrir Fila</span>
+              <ExternalLink className="w-3 h-3" />
+            </Link>
+          )}
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="p-1 rounded-lg text-zinc-400 hover:text-white transition cursor-pointer"
+            aria-label="Fechar aviso"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -352,11 +416,18 @@ export default function PipelineClient({
                 <button
                   type="button"
                   onClick={() => handleStartProspectingForIds(selectedMineradaIds)}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white hover:bg-zinc-200 text-black text-xs font-semibold shadow-sm transition cursor-pointer active:scale-95"
+                  disabled={isStarting}
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#F97316] hover:bg-[#EA580C] text-black text-xs font-semibold shadow-sm transition cursor-pointer active:scale-95 disabled:opacity-50"
                 >
-                  <Play className="w-3.5 h-3.5 fill-current" />
+                  {isStarting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                  )}
                   <span>
-                    Iniciar Prospecção ({selectedMineradaIds.length})
+                    {isStarting
+                      ? 'Iniciando...'
+                      : `Iniciar Prospecção (${selectedMineradaIds.length})`}
                   </span>
                 </button>
               </div>

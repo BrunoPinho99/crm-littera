@@ -199,9 +199,39 @@ export async function POST(request: NextRequest) {
     } | null;
   };
 
-  const contatoMatch = ((contatosCandidatos ?? []) as unknown as ContatoComEscola[]).find(
-    (c) => c.telefone && mesmoNumeroBrasileiro(c.telefone, senderNumber)
-  );
+  let contatoMatch: (Omit<ContatoComEscola, 'id'> & { id: string | null }) | undefined = (
+    (contatosCandidatos ?? []) as unknown as ContatoComEscola[]
+  ).find((c) => c.telefone && mesmoNumeroBrasileiro(c.telefone, senderNumber));
+
+  // Fallback: o motor envia WhatsApp para o telefone da escola quando o contato não tem número
+  if (!contatoMatch) {
+    const { data: escolasCandidatas } = await supabaseAdmin
+      .from('escolas')
+      .select('id, nome, cidade, uf, status_funil, telefone')
+      .ilike('telefone', `%${sufixo8}%`)
+      .limit(10);
+
+    const escolaMatch = (escolasCandidatas ?? []).find(
+      (e) => e.telefone && mesmoNumeroBrasileiro(e.telefone as string, senderNumber)
+    );
+
+    if (escolaMatch) {
+      contatoMatch = {
+        id: null,
+        escola_id: escolaMatch.id as string,
+        nome: null,
+        cargo: null,
+        telefone: escolaMatch.telefone as string,
+        escolas: {
+          id: escolaMatch.id as string,
+          nome: escolaMatch.nome as string,
+          cidade: escolaMatch.cidade as string,
+          uf: escolaMatch.uf as string,
+          status_funil: escolaMatch.status_funil as string,
+        },
+      };
+    }
+  }
 
   if (!contatoMatch) {
     return NextResponse.json({
@@ -222,7 +252,7 @@ export async function POST(request: NextRequest) {
     tipo: 'whatsapp',
     assunto: `Resposta no WhatsApp de ${decisorNome}`,
     conteudo: texto,
-    provedor_id: key.id || null,
+    provedor_message_id: key.id || null,
     metadata: {
       canal: 'whatsapp',
       direcao: 'inbound',

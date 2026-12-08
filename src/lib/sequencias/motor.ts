@@ -50,7 +50,7 @@ async function verificarCondicoesParada(
     if (contato.email) {
       const { data: desc } = await supabaseAdmin
         .from('descadastros')
-        .select('id')
+        .select('email')
         .eq('email', contato.email.trim().toLowerCase())
         .maybeSingle();
 
@@ -60,12 +60,16 @@ async function verificarCondicoesParada(
     }
   }
 
-  // 3. Bounce registrado
+  // 3. Bounce registrado para o contato da inscrição (e-mail definitivamente inválido)
   if (contato?.email) {
+    if (contato.email_status === 'invalido') {
+      return { parar: true, motivo: 'email_invalido' };
+    }
+
     const { data: bounce } = await supabaseAdmin
       .from('interacoes')
       .select('id')
-      .eq('escola_id', escola.id)
+      .eq('contato_id', contato.id)
       .eq('tipo', 'email_bounce')
       .limit(1)
       .maybeSingle();
@@ -76,6 +80,85 @@ async function verificarCondicoesParada(
   }
 
   return { parar: false };
+}
+
+type CanalPasso = 'email' | 'whatsapp' | 'instagram';
+
+export function canalDoPasso(passo: Pick<SequenciaPasso, 'canal' | 'tipo'> | null | undefined): CanalPasso {
+  if (!passo) return 'email';
+  if (passo.canal === 'whatsapp' || passo.tipo === 'whatsapp') return 'whatsapp';
+  if (passo.canal === 'instagram' || passo.tipo === 'instagram') return 'instagram';
+  return 'email';
+}
+
+/**
+ * Normaliza o @ do Instagram a partir de handle ou URL.
+ */
+export function normalizarHandleInstagram(valor?: string | null): string {
+  if (!valor) return '';
+  return valor
+    .trim()
+    .replace(/^https?:\/\/(www\.)?instagram\.com\//i, '')
+    .replace(/^instagram\.com\//i, '')
+    .replace(/^@/, '')
+    .split(/[/?#]/)[0]
+    .trim();
+}
+
+/**
+ * Avança a inscrição depois que o passo `ordemAtual` foi enviado (por qualquer canal):
+ * agenda o próximo passo ativo ou conclui a sequência.
+ */
+export async function avancarInscricaoAposEnvio(params: {
+  inscricaoId: string;
+  sequenciaId: string;
+  ordemAtual: number;
+  feriadosSet?: Set<string>;
+  extras?: Record<string, unknown>;
+}): Promise<void> {
+  const feriadosSet = params.feriadosSet ?? (await carregarFeriadosSet());
+
+  const { data: proximos } = await supabaseAdmin
+    .from('sequencia_passos')
+    .select('*')
+    .eq('sequencia_id', params.sequenciaId)
+    .gt('ordem', params.ordemAtual)
+    .eq('ativo', true)
+    .order('ordem', { ascending: true })
+    .limit(1);
+
+  const proximoPasso = proximos && proximos[0] ? (proximos[0] as SequenciaPasso) : null;
+
+  const update: Record<string, unknown> = {
+    ...(params.extras || {}),
+    passo_atual: params.ordemAtual,
+    atualizado_em: new Date().toISOString(),
+  };
+
+  if (proximoPasso) {
+    update.proximo_envio_em = agendarProximoPasso(new Date(), proximoPasso.dias_apos_anterior, feriadosSet).toISOString();
+    update.status = 'ativa';
+  } else {
+    update.proximo_envio_em = null;
+    update.status = 'concluida';
+    update.motivo_fim = 'Sequência concluída';
+  }
+
+  await supabaseAdmin.from('inscricoes').update(update).eq('id', params.inscricaoId);
+}
+
+/**
+ * Pausa a inscrição com um motivo legível em vez de deixá-la travada gerando o mesmo erro a cada rodada.
+ */
+async function pausarInscricaoComMotivo(inscricaoId: string, motivo: string): Promise<void> {
+  await supabaseAdmin
+    .from('inscricoes')
+    .update({
+      status: 'pausada',
+      motivo_fim: motivo.slice(0, 500),
+      atualizado_em: new Date().toISOString(),
+    })
+    .eq('id', inscricaoId);
 }
 
 /**
@@ -174,8 +257,8 @@ export async function executarMotorSequencias(options?: {
           await supabaseAdmin
             .from('inscricoes')
             .update({
-              status: 'cancelada',
-              motivo_cancelamento: parada.motivo,
+              status: parada.motivo?.includes('bounce') || parada.motivo === 'email_invalido' ? 'bounce' : 'cancelada',
+              motivo_fim: parada.motivo,
               atualizado_em: new Date().toISOString(),
             })
             .eq('id', inscricao.id);
@@ -191,107 +274,99 @@ export async function executarMotorSequencias(options?: {
           continue;
         }
 
-        // Determina o próximo passo
-        const proximaOrdem = (inscricao.passo_atual || 0) + 1;
-        const { data: passos } = await supabaseAdmin
+        // Determina o próximo passo ativo (pula passos desativados em vez de travar)
+        const { data: passosSeguintes } = await supabaseAdmin
           .from('sequencia_passos')
           .select('*')
           .eq('sequencia_id', inscricao.sequencia_id)
-          .eq('ordem', proximaOrdem)
-          .eq('ativo', true);
+          .gt('ordem', inscricao.passo_atual || 0)
+          .eq('ativo', true)
+          .order('ordem', { ascending: true })
+          .limit(1);
 
-        const passo = passos && passos.length > 0 ? (passos[0] as SequenciaPasso) : null;
+        const passo = passosSeguintes && passosSeguintes.length > 0 ? (passosSeguintes[0] as SequenciaPasso) : null;
 
         if (!passo) {
-          // Checa se já atingiu o fim da sequência
-          const { data: passosFuturos } = await supabaseAdmin
-            .from('sequencia_passos')
-            .select('id')
-            .eq('sequencia_id', inscricao.sequencia_id)
-            .gt('ordem', inscricao.passo_atual)
-            .eq('ativo', true);
-
-          if (!passosFuturos || passosFuturos.length === 0) {
-            // Sequência concluída
-            await supabaseAdmin
-              .from('inscricoes')
-              .update({
-                status: 'concluida',
-                atualizado_em: new Date().toISOString(),
-              })
-              .eq('id', inscricao.id);
-          }
+          // Não há mais passos: sequência concluída
+          await supabaseAdmin
+            .from('inscricoes')
+            .update({
+              status: 'concluida',
+              motivo_fim: 'Sequência concluída',
+              proximo_envio_em: null,
+              atualizado_em: new Date().toISOString(),
+            })
+            .eq('id', inscricao.id);
           inscricoesProcessadas++;
           continue;
         }
 
         // Verifica se já existe item enfileirado para este passo desta inscrição
-        const { data: itemExistente } = await supabaseAdmin
+        const { data: itensExistentes } = await supabaseAdmin
           .from('fila_envios')
           .select('id, status')
           .eq('inscricao_id', inscricao.id)
           .eq('passo_id', passo.id)
           .in('status', ['aguardando_aprovacao', 'aprovado'])
-          .maybeSingle();
+          .limit(1);
 
-        if (itemExistente) {
+        if (itensExistentes && itensExistentes.length > 0) {
           // Já está na fila aguardando ação, não duplica
           inscricoesProcessadas++;
           continue;
         }
 
+        const canal = canalDoPasso(passo);
+
         // Se for multithread (toque 4), tenta buscar outro contato
         let contatoAlvo = contato as Contato | null;
+        let pularMotivo: string | null = null;
+
         if (passo.tipo === 'email_outro_contato') {
           const outroContato = await selecionarOutroContatoQualificado(inscricao.escola_id, inscricao.contato_id);
           if (outroContato) {
             contatoAlvo = outroContato;
           } else {
-            // Se não houver outro contato, pula o passo 4 e agenda o 5
-            const { data: passo5List } = await supabaseAdmin
-              .from('sequencia_passos')
-              .select('*')
-              .eq('sequencia_id', inscricao.sequencia_id)
-              .eq('ordem', 5)
-              .eq('ativo', true);
-
-            const passo5 = passo5List && passo5List[0] as SequenciaPasso;
-            const diasAvançar = passo5 ? passo5.dias_apos_anterior : 4;
-            const proximaData = agendarProximoPasso(agora, diasAvançar, feriadosSet);
-
-            await supabaseAdmin
-              .from('inscricoes')
-              .update({
-                passo_atual: 4,
-                proximo_envio_em: proximaData.toISOString(),
-                atualizado_em: new Date().toISOString(),
-              })
-              .eq('id', inscricao.id);
-
-            inscricoesProcessadas++;
-            continue;
+            pularMotivo = 'sem outro contato qualificado';
           }
         }
 
-        const isWhatsAppPasso = passo.canal === 'whatsapp' || passo.tipo === 'whatsapp';
         let destinoEnvio = '';
 
-        if (isWhatsAppPasso) {
-          const telefoneBruto = contatoAlvo?.telefone || (escola as Escola).telefone || '';
-          const validacaoWa = validarNumeroWhatsApp(telefoneBruto);
-          if (!validacaoWa.valido) {
-            erros.push(
-              `Inscrição ${inscricao.id} não possui telefone/WhatsApp válido para o passo ${passo.ordem} (${validacaoWa.motivo || 'inválido'}).`
-            );
-            continue;
+        if (!pularMotivo) {
+          if (canal === 'whatsapp') {
+            const telefoneBruto = contatoAlvo?.telefone || (escola as Escola).telefone || '';
+            const validacaoWa = validarNumeroWhatsApp(telefoneBruto);
+            if (validacaoWa.valido) destinoEnvio = validacaoWa.numeroFormatado;
+            else pularMotivo = `sem WhatsApp válido (${validacaoWa.motivo || 'inválido'})`;
+          } else if (canal === 'instagram') {
+            const esc = escola as Escola & { instagram_handle?: string | null; instagram_url?: string | null };
+            const handle =
+              normalizarHandleInstagram(esc.instagram_handle) ||
+              normalizarHandleInstagram(esc.instagram_url) ||
+              normalizarHandleInstagram((contatoAlvo as (Contato & { instagram_url?: string | null }) | null)?.instagram_url);
+            if (handle) destinoEnvio = `@${handle}`;
+            else pularMotivo = 'escola sem Instagram';
+          } else if (contatoAlvo?.email && !contatoAlvo.descadastrado && podeEnviarEmail(contatoAlvo.email_status)) {
+            destinoEnvio = contatoAlvo.email.trim().toLowerCase();
+          } else {
+            pularMotivo = contatoAlvo?.email
+              ? `e-mail não elegível (${contatoAlvo.email_status})`
+              : 'contato sem e-mail';
           }
-          destinoEnvio = validacaoWa.numeroFormatado;
-        } else {
-          if (!contatoAlvo || !contatoAlvo.email) {
-            erros.push(`Inscrição ${inscricao.id} não possui contato válido para o passo ${passo.ordem}.`);
-            continue;
-          }
-          destinoEnvio = contatoAlvo.email.trim().toLowerCase();
+        }
+
+        // Passo impossível para este lead: pula para o próximo em vez de travar a inscrição
+        if (pularMotivo) {
+          await avancarInscricaoAposEnvio({
+            inscricaoId: inscricao.id,
+            sequenciaId: inscricao.sequencia_id,
+            ordemAtual: passo.ordem,
+            feriadosSet,
+          });
+          erros.push(`Escola ${(escola as Escola).nome}: passo ${passo.ordem} (${canal}) pulado — ${pularMotivo}.`);
+          inscricoesProcessadas++;
+          continue;
         }
 
         // Busca dados da caixa para remetente
@@ -307,9 +382,11 @@ export async function executarMotorSequencias(options?: {
           }
         }
 
+        const assuntoPadrao = canal === 'whatsapp' ? 'Mensagem WhatsApp' : canal === 'instagram' ? 'DM Instagram' : '';
+
         // Renderiza conteúdo do passo
         const renderResult = await renderizarPasso({
-          assuntoTemplate: passo.assunto_template || (isWhatsAppPasso ? 'Mensagem WhatsApp' : ''),
+          assuntoTemplate: passo.assunto_template || assuntoPadrao,
           corpoTemplate: passo.corpo_template,
           variaveis: {
             primeiro_nome: contatoAlvo?.nome || null,
@@ -325,32 +402,41 @@ export async function executarMotorSequencias(options?: {
         });
 
         if (!renderResult.sucesso) {
-          erros.push(`Falha ao renderizar passo ${passo.ordem} para escola ${escola.nome}: ${renderResult.erro}`);
+          // Erro de modelo não se resolve sozinho: pausa a inscrição com o motivo visível em /sequencias
+          const motivo = `Falha ao montar o toque ${passo.ordem}: ${renderResult.erro}`;
+          await pausarInscricaoComMotivo(inscricao.id, motivo);
+          erros.push(`${(escola as Escola).nome}: ${motivo}`);
+          inscricoesProcessadas++;
           continue;
         }
 
-        const modoAprovacao = Boolean((sequencia as Sequencia).modo_aprovacao);
+        // Instagram é sempre semi-automático: vai para revisão humana em /fila
+        const modoAprovacao = Boolean((sequencia as Sequencia).modo_aprovacao) || canal === 'instagram';
         const statusFila = modoAprovacao ? 'aguardando_aprovacao' : 'aprovado';
 
         // Insere na fila de envios
-        await supabaseAdmin.from('fila_envios').insert({
+        const { error: filaInsertErr } = await supabaseAdmin.from('fila_envios').insert({
           inscricao_id: inscricao.id,
           passo_id: passo.id,
           contato_id: contatoAlvo?.id || null,
-          canal: isWhatsAppPasso ? 'whatsapp' : 'email',
+          canal,
           para: destinoEnvio,
-          assunto: renderResult.assunto || (isWhatsAppPasso ? 'Mensagem WhatsApp' : ''),
+          assunto: renderResult.assunto || assuntoPadrao || 'Mensagem',
           corpo_html: renderResult.corpoHtml,
           corpo_texto: renderResult.corpoTexto,
           status: statusFila,
-          agendado_para: inscricao.proximo_envio_em || agora.toISOString(),
+          agendado_para: agora.toISOString(),
         });
 
-        // Atualiza a inscrição para evitar nova seleção enquanto aguarda envio
+        if (filaInsertErr) {
+          erros.push(`Erro ao enfileirar passo ${passo.ordem} da escola ${(escola as Escola).nome}: ${filaInsertErr.message}`);
+          continue;
+        }
+
+        // Atualiza a inscrição para evitar nova seleção enquanto aguarda envio/aprovação
         await supabaseAdmin
           .from('inscricoes')
           .update({
-            // Empurra temporariamente o proximo_envio_em para frente para não ser reprocessado nesta fase
             proximo_envio_em: new Date(agora.getTime() + 24 * 60 * 60 * 1000).toISOString(),
             atualizado_em: new Date().toISOString(),
           })
@@ -373,6 +459,7 @@ export async function executarMotorSequencias(options?: {
   if (filaErr) {
     erros.push(`Erro ao obter fila de envios aprovados: ${filaErr.message}`);
   } else if (filaAprovados && filaAprovados.length > 0) {
+    let limiteEmailAtingido = false;
     for (const item of filaAprovados as FilaEnvio[]) {
       try {
         // Carrega dados da inscrição
@@ -401,17 +488,23 @@ export async function executarMotorSequencias(options?: {
           .eq('id', item.passo_id)
           .single();
 
-        const isWhatsAppItem =
-          item.canal === 'whatsapp' ||
-          passo?.canal === 'whatsapp' ||
-          passo?.tipo === 'whatsapp';
+        const canalItem: CanalPasso =
+          item.canal === 'whatsapp' || item.canal === 'instagram' ? item.canal : canalDoPasso(passo as SequenciaPasso | null);
+
+        if (canalItem === 'instagram') {
+          // Instagram não é disparado pelo motor: o operador confirma a DM manualmente em /fila
+          continue;
+        }
+
+        if (canalItem === 'email' && limiteEmailAtingido) {
+          // Mantém o item aprovado para a próxima janela
+          continue;
+        }
 
         const ordemAtual = passo ? passo.ordem : (inscricao.passo_atual || 0) + 1;
-        let threadIdFinal = inscricao.thread_id;
-        let rfcInicialFinal = inscricao.rfc_message_id_inicial;
-        let ultimoRfcMessageId = inscricao.ultimo_rfc_message_id;
+        const extrasInscricao: Record<string, unknown> = {};
 
-        if (isWhatsAppItem) {
+        if (canalItem === 'whatsapp') {
           // Disparo real via Evolution API (WhatsApp)
           const resWhatsApp = await enviarMensagemWhatsApp({
             telefone: item.para,
@@ -428,45 +521,68 @@ export async function executarMotorSequencias(options?: {
               status: 'enviado',
               enviado_em: new Date().toISOString(),
               provider_message_id: resWhatsApp.messageId || null,
+              erro: null,
             })
             .eq('id', item.id);
 
           // Registra interação de WhatsApp na timeline da escola
-          await supabaseAdmin.from('interacoes').insert({
+          const { error: interacaoErr } = await supabaseAdmin.from('interacoes').insert({
             escola_id: inscricao.escola_id,
             contato_id: item.contato_id,
             tipo: 'whatsapp',
             assunto: item.assunto || `WhatsApp · Toque ${ordemAtual}`,
             conteudo: item.corpo_texto,
-            provedor_id: resWhatsApp.messageId || null,
+            provedor_message_id: resWhatsApp.messageId || null,
             metadata: {
               canal: 'whatsapp',
+              direcao: 'outbound',
               telefone: resWhatsApp.numeroFormatado || item.para,
               fila_id: item.id,
               passo_ordem: ordemAtual,
             },
           });
+          if (interacaoErr) {
+            erros.push(`WhatsApp enviado, mas a interação não foi registrada: ${interacaoErr.message}`);
+          }
+
+          await supabaseAdmin
+            .from('escolas')
+            .update({ ultima_interacao: new Date().toISOString() })
+            .eq('id', inscricao.escola_id);
         } else {
           // Parâmetros de resposta (threading: In-Reply-To e References)
           let emRespostaA: { threadId?: string | null; rfcMessageId?: string | null } | undefined = undefined;
-          if (passo && passo.tipo === 'email_resposta') {
+          const rfcAnterior = inscricao.ultimo_rfc_message_id || inscricao.rfc_message_id_inicial;
+          if (passo && passo.tipo === 'email_resposta' && rfcAnterior) {
             emRespostaA = {
               threadId: inscricao.thread_id,
-              rfcMessageId: inscricao.ultimo_rfc_message_id || inscricao.rfc_message_id_inicial,
+              rfcMessageId: rfcAnterior,
             };
           }
 
           // Disparo real via Brevo API
-          const resultadoEnvio = await enviarEmail({
-            caixaId: inscricao.caixa_envio_id,
-            para: item.para,
-            assunto: item.assunto,
-            html: item.corpo_html,
-            texto: item.corpo_texto,
-            escolaId: inscricao.escola_id,
-            contatoId: item.contato_id,
-            emRespostaA,
-          });
+          let resultadoEnvio;
+          try {
+            resultadoEnvio = await enviarEmail({
+              caixaId: inscricao.caixa_envio_id || undefined,
+              para: item.para,
+              assunto: item.assunto,
+              html: item.corpo_html,
+              texto: item.corpo_texto,
+              escolaId: inscricao.escola_id,
+              contatoId: item.contato_id,
+              emRespostaA,
+            });
+          } catch (errEnvio) {
+            const msgEnvio = errEnvio instanceof Error ? errEnvio.message : String(errEnvio);
+            if (msgEnvio.includes('Limite diário')) {
+              // Aquecimento: não é erro do item. Fica aprovado e sai na próxima janela.
+              limiteEmailAtingido = true;
+              erros.push(msgEnvio);
+              continue;
+            }
+            throw errEnvio;
+          }
 
           // Sucesso no envio: atualiza fila
           await supabaseAdmin
@@ -474,64 +590,38 @@ export async function executarMotorSequencias(options?: {
             .update({
               status: 'enviado',
               enviado_em: new Date().toISOString(),
+              provider_message_id: resultadoEnvio.provedorMessageId || null,
+              erro: null,
             })
             .eq('id', item.id);
 
-          threadIdFinal = inscricao.thread_id || resultadoEnvio.provedorThreadId;
-          rfcInicialFinal = inscricao.rfc_message_id_inicial || resultadoEnvio.rfcMessageId;
-          ultimoRfcMessageId = resultadoEnvio.rfcMessageId;
+          extrasInscricao.thread_id = inscricao.thread_id || resultadoEnvio.provedorThreadId;
+          extrasInscricao.rfc_message_id_inicial = inscricao.rfc_message_id_inicial || resultadoEnvio.rfcMessageId;
+          extrasInscricao.ultimo_rfc_message_id = resultadoEnvio.rfcMessageId;
         }
 
-        // Busca o próximo passo para calcular os dias até o próximo envio
-        const { data: proximoPassoList } = await supabaseAdmin
-          .from('sequencia_passos')
-          .select('*')
-          .eq('sequencia_id', inscricao.sequencia_id)
-          .eq('ordem', ordemAtual + 1)
-          .eq('ativo', true);
+        await avancarInscricaoAposEnvio({
+          inscricaoId: inscricao.id,
+          sequenciaId: inscricao.sequencia_id,
+          ordemAtual,
+          feriadosSet,
+          extras: extrasInscricao,
+        });
 
-        const proximoPasso = proximoPassoList && proximoPassoList[0] ? (proximoPassoList[0] as SequenciaPasso) : null;
-
-        let proximoEnvioEm: string | null = null;
-        let novoStatusInscricao = 'ativa';
-
-        if (proximoPasso) {
-          const dataProximo = agendarProximoPasso(agora, proximoPasso.dias_apos_anterior, feriadosSet);
-          proximoEnvioEm = dataProximo.toISOString();
-        } else {
-          // Último passo enviado: marca como concluída
-          novoStatusInscricao = 'concluida';
-        }
-
+        // Primeiro contato efetivo: avança o funil da escola para 'contato_enviado'
         await supabaseAdmin
-          .from('inscricoes')
+          .from('escolas')
           .update({
-            passo_atual: ordemAtual,
-            thread_id: threadIdFinal,
-            rfc_message_id_inicial: rfcInicialFinal,
-            ultimo_rfc_message_id: ultimoRfcMessageId,
-            proximo_envio_em: proximoEnvioEm,
-            status: novoStatusInscricao,
+            status_funil: 'contato_enviado',
             atualizado_em: new Date().toISOString(),
           })
-          .eq('id', inscricao.id);
-
-        // Se for o toque 1, avança o status do funil da escola para 'contato_enviado'
-        if (ordemAtual === 1) {
-          await supabaseAdmin
-            .from('escolas')
-            .update({
-              status_funil: 'contato_enviado',
-              atualizado_em: new Date().toISOString(),
-            })
-            .eq('id', inscricao.escola_id)
-            .in('status_funil', ['novo', 'em_sequencia']);
-        }
+          .eq('id', inscricao.escola_id)
+          .in('status_funil', ['novo', 'em_sequencia']);
 
         enviosRealizados++;
 
-        // Jitter de 2 segundos para o loop local não inundar a API
-        await new Promise((resolve) => setTimeout(resolve, 2000));
+        // Espaçamento de 1 segundo para não inundar a API (50 envios ≈ 1 min)
+        await new Promise((resolve) => setTimeout(resolve, 1000));
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         erros.push(`Falha no envio do item ${item.id}: ${msg}`);

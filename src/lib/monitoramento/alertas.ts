@@ -308,13 +308,14 @@ export async function verificarAlertasSistema(): Promise<{
   try {
     const { data: loteHoje } = await supabase
       .from('lotes_diarios')
-      .select('id, data, quantidade, meta, motivo_incompleto')
+      .select('id, data, quantidade, motivo_incompleto')
       .eq('data', hojeSP)
       .maybeSingle();
 
-    if (loteHoje && loteHoje.quantidade < loteHoje.meta && loteHoje.motivo_incompleto) {
+    const metaDiaria = Number(process.env.META_DIARIA || 20);
+    if (loteHoje && loteHoje.quantidade < metaDiaria && loteHoje.motivo_incompleto) {
       const tipo = 'lote_incompleto';
-      const msg = `Lote diário de hoje (${hojeSP}) foi entregue incompleto: ${loteHoje.quantidade} de ${loteHoje.meta} leads. Motivo: ${loteHoje.motivo_incompleto}.`;
+      const msg = `Lote diário de hoje (${hojeSP}) foi entregue incompleto: ${loteHoje.quantidade} de ${metaDiaria} leads. Motivo: ${loteHoje.motivo_incompleto}.`;
 
       await registrarAlertaSistema({
         tipo,
@@ -326,7 +327,7 @@ export async function verificarAlertasSistema(): Promise<{
 
       const enviado = await enviarEmailAlertaSistema({
         tipo,
-        assunto: `[Littera CRM] Alerta: Lote Diário Incompleto (${loteHoje.quantidade}/${loteHoje.meta})`,
+        assunto: `[Littera CRM] Alerta: Lote Diário Incompleto (${loteHoje.quantidade}/${metaDiaria})`,
         titulo: 'Lote Diário Entregue Incompleto',
         mensagem: msg,
         detalhes: loteHoje,
@@ -339,15 +340,16 @@ export async function verificarAlertasSistema(): Promise<{
   }
 
   // --------------------------------------------------------------------------
-  // 3. Alerta: Cron sem execução bem-sucedida há mais de 30 minutos em horário de envio
+  // 3. Alerta: Cron diário sem execução bem-sucedida desde o dia útil anterior
+  //    (o cron roda 1x por dia útil às 09:00 BRT; segunda-feira olha até sexta)
   // --------------------------------------------------------------------------
   try {
     const isDiaUtil = spInfo.diaSemana >= 1 && spInfo.diaSemana <= 5;
-    // Horário de envio comercial: 08:00 às 18:00
     const isHorarioEnvio = isDiaUtil && spInfo.hora >= 8 && spInfo.hora < 18;
 
     if (isHorarioEnvio) {
-      const trintaMinAtras = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+      const horasTolerancia = spInfo.diaSemana === 1 ? 74 : 26;
+      const trintaMinAtras = new Date(Date.now() - horasTolerancia * 60 * 60 * 1000).toISOString();
       const { data: ultCronSucesso } = await supabase
         .from('rotinas_execucoes')
         .select('id, finalizado_em')
@@ -359,7 +361,7 @@ export async function verificarAlertasSistema(): Promise<{
 
       if (!ultCronSucesso) {
         const tipo = 'cron_parado';
-        const msg = `O cron de sequências (/api/cron/sequencias) não registra execução bem-sucedida há mais de 30 minutos durante a janela comercial de envio.`;
+        const msg = `O cron diário de sequências (/api/cron/sequencias) não registra execução bem-sucedida desde o último dia útil.`;
 
         await registrarAlertaSistema({
           tipo,
@@ -371,7 +373,7 @@ export async function verificarAlertasSistema(): Promise<{
 
         const enviado = await enviarEmailAlertaSistema({
           tipo,
-          assunto: `[ALERTA CRÍTICO] Cron de Sequências Sem Execução Há Mais de 30 Minutos`,
+          assunto: `[ALERTA CRÍTICO] Cron Diário de Sequências Sem Execução`,
           titulo: 'Cron de Sequências Inoperante em Horário Comercial',
           mensagem: msg,
           detalhes: { horaAtualSP: `${spInfo.hora}:${spInfo.minuto}` },
@@ -436,7 +438,7 @@ export async function verificarAlertasSistema(): Promise<{
   try {
     const { data: caixasDesativadas } = await supabase
       .from('caixas_envio')
-      .select('id, email, nome, motivo_desativacao')
+      .select('id, email, nome_remetente, motivo_desativacao')
       .eq('ativo', false);
 
     if (caixasDesativadas && caixasDesativadas.length > 0) {
@@ -473,11 +475,11 @@ export async function verificarAlertasSistema(): Promise<{
     const maxCusto = parseFloat(process.env.MAX_CUSTO_DIARIO_USD || '5.0');
     const { data: custosHoje } = await supabase
       .from('custos_agente')
-      .select('custo_usd')
+      .select('custo_estimado_usd')
       .gte('criado_em', `${hojeSP}T00:00:00Z`);
 
     const custoAcumuladoHoje = (custosHoje || []).reduce(
-      (acc, c) => acc + (parseFloat(c.custo_usd) || 0),
+      (acc, c) => acc + (parseFloat(c.custo_estimado_usd) || 0),
       0
     );
 

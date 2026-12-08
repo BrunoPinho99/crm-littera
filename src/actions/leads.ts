@@ -157,7 +157,7 @@ export async function updateLeadStatus(
         .from('inscricoes')
         .update({
           status: 'cancelada',
-          motivo_cancelamento: motivo || 'Lead marcou recusa (Disse Não)',
+          motivo_fim: motivo || 'Lead marcou recusa (Disse Não)',
           atualizado_em: new Date().toISOString(),
         })
         .eq('escola_id', leadId)
@@ -224,6 +224,7 @@ export async function marcarLeadDisseNaoAction(
   leadId: string,
   motivo?: string
 ): Promise<{ success: boolean; error?: string }> {
+  await requireUser();
   return updateLeadStatus(leadId, 'sem_interesse', undefined, motivo || 'Lead informou que não tem interesse (Disse Não)');
 }
 
@@ -233,6 +234,7 @@ export async function marcarLeadDisseNaoAction(
 export async function reativarLeadAction(
   leadId: string
 ): Promise<{ success: boolean; error?: string }> {
+  await requireUser();
   return updateLeadStatus(leadId, 'novo', 'sem_interesse');
 }
 

@@ -216,16 +216,46 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  // Pausa sequências ativas do contato em caso de bounce definitivo, spam ou descadastro
-  if (
-    interacao?.contato_id &&
-    (event === 'hard_bounce' || event === 'invalid_email' || event === 'spam' || event === 'unsubscribed')
-  ) {
-    await supabaseAdmin
-      .from('inscricoes_sequencia')
-      .update({ status: 'pausada' })
+  const isBounceDefinitivo = event === 'hard_bounce' || event === 'invalid_email';
+  const isOptOut = event === 'spam' || event === 'unsubscribed';
+
+  // Registra o bounce na timeline (o motor usa isso como condição de parada)
+  if (isBounceDefinitivo && interacao?.escola_id) {
+    await supabaseAdmin.from('interacoes').insert({
+      escola_id: interacao.escola_id,
+      contato_id: interacao.contato_id,
+      tipo: 'email_bounce',
+      assunto: `Bounce definitivo: ${email || 'destinatário'}`,
+      conteudo: payload.reason || null,
+      metadata: { origem: 'brevo_webhook', event, email, interacao_original_id: interacao.id },
+    });
+  }
+
+  // Encerra sequências ativas/pausadas do contato e descarta o que estava na fila
+  if (interacao?.contato_id && (isBounceDefinitivo || isOptOut)) {
+    const { data: inscricoesAfetadas } = await supabaseAdmin
+      .from('inscricoes')
+      .update({
+        status: isBounceDefinitivo ? 'bounce' : 'descadastrada',
+        motivo_fim: `Brevo: ${event}`,
+        atualizado_em: new Date().toISOString(),
+      })
       .eq('contato_id', interacao.contato_id)
-      .eq('status', 'ativa');
+      .in('status', ['ativa', 'pausada'])
+      .select('id');
+
+    const ids = (inscricoesAfetadas || []).map((i) => i.id);
+    if (ids.length > 0) {
+      await supabaseAdmin
+        .from('fila_envios')
+        .update({ status: 'descartado', erro: `Sequência encerrada (Brevo: ${event})` })
+        .in('inscricao_id', ids)
+        .in('status', ['aguardando_aprovacao', 'aprovado']);
+    }
+
+    if (isOptOut) {
+      await supabaseAdmin.from('contatos').update({ descadastrado: true }).eq('id', interacao.contato_id);
+    }
   }
 
   return NextResponse.json({

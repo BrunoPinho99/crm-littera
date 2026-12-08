@@ -172,6 +172,8 @@ export async function enviarEmail(params: EnviarEmailParams): Promise<EnviarEmai
         .from('caixas_envio')
         .update({
           ativo: false,
+          motivo_desativacao: 'Chave da API Brevo inválida ou revogada (401/403). Atualize BREVO_API_KEY e reative a caixa.',
+          atualizado_em: new Date().toISOString(),
         })
         .eq('id', caixa.id);
     }

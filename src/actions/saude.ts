@@ -108,7 +108,7 @@ export async function getDadosPainelSaudeAction(): Promise<DadosPainelSaude> {
   // 4. Custos do agente por dia nos últimos 30 dias agrupados por serviço
   const { data: custosRaw } = await supabase
     .from('custos_agente')
-    .select('servico, custo_usd, criado_em')
+    .select('servico, custo_estimado_usd, criado_em')
     .gte('criado_em', data30DiasAtras)
     .order('criado_em', { ascending: true });
 
@@ -133,7 +133,7 @@ export async function getDadosPainelSaudeAction(): Promise<DadosPainelSaude> {
   if (custosRaw) {
     for (const c of custosRaw) {
       const dataStr = c.criado_em.split('T')[0];
-      const val = parseFloat(c.custo_usd) || 0;
+      const val = parseFloat(c.custo_estimado_usd) || 0;
       totalCusto30Dias += val;
 
       if (!custosPorDia[dataStr]) {

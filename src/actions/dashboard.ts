@@ -109,6 +109,7 @@ function formatTempoRelativo(iso: string | null | undefined): string {
 }
 
 export async function getUnreadInboxCountAction(): Promise<number> {
+  await requireUser();
   try {
     const supabase = await createServerSupabaseClient();
     const {
@@ -131,6 +132,7 @@ export async function getAgentLiveStatusAction(): Promise<{
   autonomiaDias: number;
   escolasDisponiveis: number;
 }> {
+  await requireUser();
   try {
     const supabase = await createServerSupabaseClient();
     const {
@@ -168,6 +170,7 @@ export async function getAgentLiveStatusAction(): Promise<{
 }
 
 export async function getDashboardRealDataAction(): Promise<DashboardRealData> {
+  await requireUser();
   const empty: DashboardRealData = {
     metrics: {
       totalEscolas: 0,
@@ -217,12 +220,12 @@ export async function getDashboardRealDataAction(): Promise<DashboardRealData> {
         .eq('descadastrado', false),
       supabaseAdmin
         .from('respostas')
-        .select('id, escola_id, contato_id, de_email, de_nome, assunto, corpo_texto, tratada, recebido_em')
+        .select('id, escola_id, contato_id, de_email, assunto, corpo_texto, tratada, recebido_em')
         .order('recebido_em', { ascending: false })
         .limit(10),
       supabaseAdmin
         .from('reunioes')
-        .select('id, escola_id, titulo, inicio_em, status, criado_em')
+        .select('id, escola_id, inicio, link_reuniao, status, criado_em')
         .order('criado_em', { ascending: false })
         .limit(10),
       supabaseAdmin
@@ -290,7 +293,7 @@ export async function getDashboardRealDataAction(): Promise<DashboardRealData> {
         id: `resp-${r.id}`,
         escolaId: (r.escola_id as string) || null,
         escolaNome: (esc?.nome as string) || 'Escola',
-        titulo: `${r.de_nome || r.de_email} respondeu`,
+        titulo: `${r.de_email} respondeu`,
         detalhe: `${esc?.nome || r.de_email} · ${r.assunto || 'Sem assunto'}`,
         tempo: formatTempoRelativo(r.recebido_em as string),
         tipo: 'resposta',
@@ -305,8 +308,8 @@ export async function getDashboardRealDataAction(): Promise<DashboardRealData> {
         escolaId: (reu.escola_id as string) || null,
         escolaNome: (esc?.nome as string) || 'Escola',
         titulo: 'Reunião agendada',
-        detalhe: `${esc?.nome || 'Escola'} · ${reu.titulo || ''}`,
-        tempo: formatTempoRelativo((reu.inicio_em || reu.criado_em) as string),
+        detalhe: `${esc?.nome || 'Escola'}${reu.inicio ? ` · ${new Date(reu.inicio as string).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' })}` : ''}`,
+        tempo: formatTempoRelativo((reu.criado_em) as string),
         tipo: 'reuniao',
         destaqueLaranja: false,
       });
@@ -425,6 +428,7 @@ export async function getDashboardRealDataAction(): Promise<DashboardRealData> {
 }
 
 export async function getInboxRealDataAction(): Promise<InboxConversationThread[]> {
+  await requireUser();
   try {
     const supabase = await createServerSupabaseClient();
     const {
@@ -654,6 +658,7 @@ export async function enviarRespostaInboxAction(params: {
 }
 
 export async function getCadenciasRealDataAction(): Promise<BDRCadencia[]> {
+  await requireUser();
   try {
     const supabase = await createServerSupabaseClient();
     const {

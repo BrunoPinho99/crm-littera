@@ -50,12 +50,61 @@ export function contarPalavras(texto: string): number {
 }
 
 /**
+ * Conta as palavras da mensagem em si, ignorando a saudação inicial ("Olá, ..."),
+ * URLs e a assinatura do remetente, que não refletem a concisão do texto.
+ */
+export function contarPalavrasDoCorpo(texto: string, remetente?: string): number {
+  let corpo = texto || '';
+  if (remetente && remetente.trim()) {
+    corpo = corpo.split(remetente.trim()).join(' ');
+  }
+  const linhas = corpo.split('\n');
+  const primeiraUtil = linhas.findIndex((l) => l.trim().length > 0);
+  if (primeiraUtil >= 0 && /^(olá|ola|oi|bom dia|boa tarde|prezad[oa]s?)(?=[\s,.!]|$)/i.test(linhas[primeiraUtil].trim())) {
+    linhas.splice(primeiraUtil, 1);
+  }
+  corpo = linhas.join('\n').replace(/https?:\/\/\S+/g, ' ');
+  return contarPalavras(corpo);
+}
+
+/**
  * Reescreve a abertura do e-mail usando o gancho de personalização com Claude
  */
 export async function reescreverAberturaComIa(
   gancho: string,
   nomeEscola: string
 ): Promise<string> {
+  const promptSistema =
+    'Você é um redator sênior de e-mails B2B para diretores e coordenadores de colégios particulares no Brasil. ' +
+    'Sua única função é escrever UMA frase curta e natural (máximo 20 palavras) conectando o gancho real da escola à conversa. ' +
+    'Nunca invente fatos, notas ou números não mencionados. Nunca mencione inteligência artificial. ' +
+    'Nunca use "Espero que este e-mail o encontre bem" ou saudações. Retorne apenas a frase, sem aspas.';
+  const promptUsuario = `Escola: ${nomeEscola}\nGancho real: ${gancho}\n\nEscreva a frase de conexão:`;
+
+  // Provedor principal do projeto: Google Gemini (mesma chave usada pelo agente e pelos scripts)
+  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+  if (geminiKey) {
+    try {
+      const [{ generateText }, { createGoogleGenerativeAI }] = await Promise.all([
+        import('ai'),
+        import('@ai-sdk/google'),
+      ]);
+      const google = createGoogleGenerativeAI({ apiKey: geminiKey });
+      const { text } = await generateText({
+        model: google(process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite'),
+        system: promptSistema,
+        prompt: promptUsuario,
+        temperature: 0.2,
+        maxOutputTokens: 120,
+      });
+      const frase = text?.trim().replace(/^["“]|["”]$/g, '');
+      return frase || gancho.trim();
+    } catch (err) {
+      console.warn('Falha na chamada ao Gemini para gancho, usando gancho original:', err);
+      return gancho.trim();
+    }
+  }
+
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
     return gancho.trim();
@@ -141,8 +190,11 @@ export async function renderizarPasso(options: RenderPassoOptions): Promise<Rend
     ganchoFinal = await reescreverAberturaComIa(ganchoFinal, variaveis.escola);
   }
 
+  // Modelos salvos com "\\n" literal (barra + n) viram quebras de linha reais
+  const normalizarQuebras = (t: string) => (t || '').replace(/\\r\\n|\\n/g, '\n');
+
   // Se não houver nome, ajusta a saudação no corpo se começar com "Olá, {{primeiro_nome}}"
-  let corpoProcessado = corpoTemplate;
+  let corpoProcessado = normalizarQuebras(corpoTemplate);
   if (!primeiroNome) {
     corpoProcessado = corpoProcessado.replace(
       /Olá,\s*\{\{primeiro_nome\}\}\.?/gi,
@@ -173,7 +225,7 @@ export async function renderizarPasso(options: RenderPassoOptions): Promise<Rend
     return res.trim();
   };
 
-  const assuntoFinal = aplicarSubstituicao(assuntoTemplate);
+  const assuntoFinal = aplicarSubstituicao(normalizarQuebras(assuntoTemplate).replace(/\s*\n\s*/g, ' '));
   const corpoTextoFinal = aplicarSubstituicao(corpoProcessado);
 
   // 1. Validação: Assunto ou corpo vazios
@@ -229,8 +281,8 @@ export async function renderizarPasso(options: RenderPassoOptions): Promise<Rend
     };
   }
 
-  // 4. Validação: Limite estrito de palavras
-  const totalPalavras = contarPalavras(corpoTextoFinal);
+  // 4. Validação: Limite estrito de palavras (só o corpo: sem saudação, links e assinatura)
+  const totalPalavras = contarPalavrasDoCorpo(corpoTextoFinal, remetente);
   if (totalPalavras > limitePalavras) {
     return {
       sucesso: false,

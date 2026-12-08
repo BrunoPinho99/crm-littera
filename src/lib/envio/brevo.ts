@@ -168,15 +168,17 @@ export async function enviarEmailViaBrevo(
   });
 
   if (!response.ok) {
-    let errorDetail = '';
-    try {
-      const errJson = await response.json();
-      errorDetail = JSON.stringify(errJson);
-    } catch {
-      errorDetail = await response.text();
-    }
+    // Lê o corpo uma única vez (chamar .json() e depois .text() lança "body already used")
+    const errorDetail = await response.text().catch(() => '');
 
     if (response.status === 401 || response.status === 403) {
+      // Causa mais comum na Vercel: "unrecognised IP address" — o Brevo bloqueia IPs não autorizados.
+      // Desative em Brevo → Security → Authorised IPs, pois a Vercel não tem IP fixo.
+      if (/ip address|unrecognised ip|unrecognized ip/i.test(errorDetail)) {
+        throw new Error(
+          `Brevo recusou o IP do servidor (${response.status}). Em app.brevo.com → Security → Authorised IPs, desative o bloqueio de IPs. Detalhes: ${errorDetail}`
+        );
+      }
       throw new Error(`Erro de autenticação Brevo API (${response.status}): Chave inválida ou expirada. Detalhes: ${errorDetail}`);
     }
 

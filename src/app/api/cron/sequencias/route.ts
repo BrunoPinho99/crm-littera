@@ -7,6 +7,11 @@ import { verificarEProtegerEntregabilidadeCaixas } from '@/lib/monitoramento/ent
 import { verificarAlertasSistema } from '@/lib/monitoramento/alertas';
 
 export const dynamic = 'force-dynamic';
+// Roda 1x por dia: precisa processar o volume do dia inteiro numa única execução
+export const maxDuration = 300;
+
+// Teto de inscrições e envios por rodada (o limite real de e-mails é o aquecimento da caixa: 10 → 50/dia)
+const LIMITE_PADRAO_DIARIO = 50;
 
 export function validarAutorizacaoToken(authHeader: string | null, cronSecret?: string): boolean {
   if (!cronSecret || !cronSecret.trim()) {
@@ -42,7 +47,7 @@ export async function POST(request: NextRequest) {
   const url = new URL(request.url);
   const forcarJanela = url.searchParams.get('forcar') === 'true';
   const limiteParam = url.searchParams.get('limite');
-  const limite = limiteParam ? parseInt(limiteParam, 10) : undefined;
+  const limite = limiteParam ? parseInt(limiteParam, 10) : LIMITE_PADRAO_DIARIO;
 
   // 1. Leitor de Respostas (Isolado e com registro em rotinas_execucoes)
   const rotinaLeitor = await executarRotinaComRegistro('leitor_respostas', async () => {

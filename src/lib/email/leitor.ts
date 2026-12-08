@@ -308,10 +308,11 @@ export async function processarMensagemRecebida(
       // e) Verifica se a escola tem outro contato com pode_enviar = true
       const { data: outrosContatos } = await supabaseAdmin
         .from('contatos')
-        .select('id, nome, email, pode_enviar')
+        .select('id, nome, email, email_status')
         .eq('escola_id', escolaId)
         .neq('id', contato.id)
-        .eq('pode_enviar', true)
+        .eq('email_status', 'valido')
+        .eq('descadastrado', false)
         .limit(1);
 
       if (outrosContatos && outrosContatos.length > 0) {

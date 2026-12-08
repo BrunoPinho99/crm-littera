@@ -29,7 +29,7 @@ flowchart TD
 - **Frontend**: Next.js 16 (App Router), React 19, Tailwind CSS v4, Lucide Icons.
 - **Segurança & Auth**: Supabase Auth (Magic Link por e-mail), `@supabase/ssr` com cookies de sessão, controle de acesso estrito em `usuarios_autorizados` e RLS habilitado em 100% das tabelas públicas com função `is_usuario_autorizado()`.
 - **Agente SDR Diário (Python)**: Scripts em `/scripts` orquestrados via GitHub Actions (`leadbot.yml`) ou disparo manual no painel.
-- **Motor de Sequências & Rotinas (Next.js)**: Endpoint `/api/cron/sequencias` acionado a cada 10 minutos pelo Supabase `pg_cron`, executando de forma isolada:
+- **Motor de Sequências & Rotinas (Next.js)**: Endpoint `/api/cron/sequencias` acionado 1x por dia útil às 09:00 BRT pelo Vercel Cron (`vercel.json`), executando de forma isolada:
   1. Leitor de Respostas (Gmail API).
   2. Agenda & Pós-Reunião.
   3. Proteção Automática de Reputação (desativa caixas se bounce > 3% em 7 dias).
@@ -54,7 +54,7 @@ As credenciais do sistema são divididas estritamente de acordo com sua camada d
 | `APP_URL` | URL base da aplicação (ex: `https://littera.app.br`) | Vercel / GitHub Secrets / `.env.local` |
 | `LITTERA_RAZAO_SOCIAL` | Razão social obrigatória nos rodapés de e-mail | Vercel / `.env.local` |
 | `LITTERA_ENDERECO` | Endereço físico institucional obrigatório | Vercel / `.env.local` |
-| `CRON_SECRET` | Token Bearer para autenticar requisições em `/api/cron/sequencias` | Vercel / Supabase `pg_cron` / `.env.local` |
+| `CRON_SECRET` | Token Bearer para autenticar requisições em `/api/cron/sequencias` | Vercel / `.env.local` |
 | `NOTIFICAR_EMAIL` | E-mail do gestor para alertas críticos e respostas de leads | Vercel / GitHub Secrets / `.env.local` |
 | `GOOGLE_PLACES_API_KEY` | Chave Google Cloud para busca de websites escolares | GitHub Secrets / `.env.local` |
 | `ANTHROPIC_API_KEY` | Chave Anthropic para Claude 3.5 Haiku (decisores e respostas) | Vercel / GitHub Secrets / `.env.local` |
@@ -172,7 +172,7 @@ curl -X POST "http://localhost:3000/api/cron/sequencias?forcar=true" \
 - **Causas prováveis**:
   1. O token OAuth do Google para a caixa de envio expirou ou foi revogado.
   2. O assunto do e-mail de resposta foi alterado pelo lead e perdeu o identificador RFC/Thread.
-  3. O cron de sequências não está rodando a cada 10 minutos.
+  3. O cron diário de sequências (09:00 BRT, dias úteis) não rodou com sucesso.
 - **Solução**: Acesse `/saude` e verifique a última execução da rotina `leitor_respostas`. Se houver erro de token revogado, reconecte a caixa de envio no painel de configurações.
 
 ### 4. Webhook do Cal.com Falhando

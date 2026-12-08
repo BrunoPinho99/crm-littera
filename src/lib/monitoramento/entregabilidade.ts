@@ -36,7 +36,7 @@ export async function verificarEProtegerEntregabilidadeCaixas(
   // 1. Busca todas as caixas de envio
   const { data: caixas, error: caixasError } = await supabase
     .from('caixas_envio')
-    .select('id, email, nome, ativo, motivo_desativacao');
+    .select('id, email, nome_remetente, ativo, motivo_desativacao');
 
   if (caixasError || !caixas) {
     console.error('Erro ao buscar caixas_envio para monitoramento:', caixasError);
@@ -141,7 +141,7 @@ export async function verificarEProtegerEntregabilidadeCaixas(
     metricas.push({
       caixaId: caixa.id,
       email: caixa.email,
-      nome: caixa.nome,
+      nome: caixa.nome_remetente,
       ativo: desativada ? false : caixa.ativo,
       enviados,
       bounces,

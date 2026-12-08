@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { requireUser } from '@/lib/auth';
 import { getEscolasComContatos } from '@/lib/repositorio/escolas';
 import { updateLeadStatus } from '@/actions/leads';
 import { iniciarSequencia } from '@/actions/sequencias';
@@ -214,6 +215,7 @@ export async function getPipelineSchoolsAction(): Promise<{
   cadences: PipelineCadenceOption[];
   source: 'supabase';
 }> {
+  await requireUser();
   try {
     const supabase = await createServerSupabaseClient();
     const {
@@ -280,37 +282,53 @@ export async function updatePipelineSchoolStageAction(params: {
   cadenceId?: string | null;
   stepLabel?: string;
   motivo?: string;
-}): Promise<{ success: boolean; updatedCount: number; error?: string }> {
+}): Promise<{
+  success: boolean;
+  updatedCount: number;
+  failedIds: string[];
+  errors: string[];
+  error?: string;
+}> {
+  await requireUser();
   const { schoolIds, newStatus, oldStatus, motivo } = params;
   if (!schoolIds || schoolIds.length === 0) {
-    return { success: true, updatedCount: 0 };
+    return { success: true, updatedCount: 0, failedIds: [], errors: [] };
   }
 
   try {
     const statusFunil = mapSchoolStatusToStatusFunil(newStatus);
     const oldStatusFunil = oldStatus ? mapSchoolStatusToStatusFunil(oldStatus) : undefined;
     let updated = 0;
+    const failedIds: string[] = [];
+    const errors: string[] = [];
 
     for (const id of schoolIds) {
       if (newStatus === 'na_cadencia') {
+        // Só move para "Em sequência" se a inscrição realmente foi criada
         const enrolled = await iniciarSequencia(id);
         if (enrolled.success) {
           updated += 1;
-          continue;
+        } else {
+          failedIds.push(id);
+          errors.push(enrolled.error || 'Falha ao iniciar a sequência.');
         }
+        continue;
       }
       const res = await updateLeadStatus(id, statusFunil, oldStatusFunil, motivo);
       if (res.success) updated += 1;
+      else failedIds.push(id);
     }
 
     revalidatePath('/pipeline');
     revalidatePath('/');
     revalidatePath('/fila');
-    return { success: true, updatedCount: updated };
+    return { success: failedIds.length === 0, updatedCount: updated, failedIds, errors };
   } catch (err) {
     return {
       success: false,
       updatedCount: 0,
+      failedIds: schoolIds,
+      errors: [],
       error: err instanceof Error ? err.message : 'Erro ao atualizar pipeline',
     };
   }
