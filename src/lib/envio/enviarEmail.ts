@@ -3,7 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { CaixaEnvio } from '@/types/database';
 import { calcularLimiteHoje } from './limites';
 import { gerarTokenDescadastro } from './tokenDescadastro';
-import { enviarEmailViaBrevo, BrevoEnvioResponse } from './brevo';
+import { enviarEmailViaBrevo, BrevoEnvioResponse, persistirErroBrevo } from './brevo';
 import { validarRegrasDeEnvio } from './validacoes';
 
 export interface EnviarEmailParams {
@@ -19,6 +19,7 @@ export interface EnviarEmailParams {
     threadId?: string | null;
     rfcMessageId?: string | null;
   };
+  filaEnvioId?: string | null;
   isTeste?: boolean;
 }
 
@@ -28,6 +29,7 @@ export interface EnviarEmailResult {
   rfcMessageId: string;
   provedorThreadId: string;
   caixaEmail: string;
+  auditBcc?: string | null;
 }
 
 /**
@@ -50,6 +52,7 @@ export async function enviarEmail(params: EnviarEmailParams): Promise<EnviarEmai
     escolaId,
     contatoId,
     emRespostaA,
+    filaEnvioId,
     isTeste = false,
   } = params;
 
@@ -162,9 +165,35 @@ export async function enviarEmail(params: EnviarEmailParams): Promise<EnviarEmai
       assinaturaHtml: caixa.assinatura_html,
       inReplyTo: emRespostaA?.rfcMessageId,
       references: emRespostaA?.rfcMessageId,
+      persistencia: {
+        filaEnvioId,
+        escolaId,
+        contatoId,
+        caixaEnvioId: caixa.id,
+        isTeste,
+      },
     });
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err);
+    const jaPersistido = Boolean(
+      err && typeof err === 'object' && 'erroPersistidoNoBanco' in err && (err as { erroPersistidoNoBanco?: boolean }).erroPersistidoNoBanco
+    );
+
+    if (!jaPersistido && typeof persistirErroBrevo === 'function') {
+      await persistirErroBrevo({
+        persistencia: {
+          filaEnvioId,
+          escolaId,
+          contatoId,
+          caixaEnvioId: caixa.id,
+          isTeste,
+        },
+        para: emailDestino,
+        assunto,
+        texto,
+        mensagemErro: errorMsg,
+      });
+    }
 
     // Se chave for inválida ou revogada, desativa a caixa para proteger a operação
     if (errorMsg.includes('Erro de autenticação Brevo API')) {
@@ -196,7 +225,7 @@ export async function enviarEmail(params: EnviarEmailParams): Promise<EnviarEmai
   // 7. Definir provedor_thread_id
   const provedorThreadId = emRespostaA?.threadId || brevoRes.rfcMessageId;
 
-  // 8. Gravar interação
+  // 8. Gravar interação com messageId retornado pelo Brevo
   await supabaseAdmin.from('interacoes').insert({
     escola_id: escolaId || null,
     contato_id: contatoId || null,
@@ -213,6 +242,10 @@ export async function enviarEmail(params: EnviarEmailParams): Promise<EnviarEmai
       isTeste,
       dataContador: limite.dataAtualStr,
       provedor: 'brevo',
+      status_entrega: 'enviado_brevo',
+      message_id_brevo: brevoRes.provedorMessageId,
+      audit_bcc: brevoRes.auditBcc || null,
+      fila_id: filaEnvioId || null,
     },
   });
 
@@ -232,5 +265,6 @@ export async function enviarEmail(params: EnviarEmailParams): Promise<EnviarEmai
     rfcMessageId: brevoRes.rfcMessageId,
     provedorThreadId,
     caixaEmail: caixa.email,
+    auditBcc: brevoRes.auditBcc || null,
   };
 }

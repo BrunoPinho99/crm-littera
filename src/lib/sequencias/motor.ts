@@ -347,11 +347,36 @@ export async function executarMotorSequencias(options?: {
               normalizarHandleInstagram((contatoAlvo as (Contato & { instagram_url?: string | null }) | null)?.instagram_url);
             if (handle) destinoEnvio = `@${handle}`;
             else pularMotivo = 'escola sem Instagram';
-          } else if (contatoAlvo?.email && !contatoAlvo.descadastrado && podeEnviarEmail(contatoAlvo.email_status)) {
-            destinoEnvio = contatoAlvo.email.trim().toLowerCase();
+          } else if (contatoAlvo?.email && !contatoAlvo.descadastrado) {
+            if (
+              !contatoAlvo.email_status ||
+              contatoAlvo.email_status === 'nao_verificado' ||
+              contatoAlvo.email_status === 'desconhecido'
+            ) {
+              try {
+                const { verificarEmailComCache } = await import('@/lib/verificador-email');
+                const verif = await verificarEmailComCache(contatoAlvo.email);
+                contatoAlvo.email_status = verif.status;
+                await supabaseAdmin
+                  .from('contatos')
+                  .update({
+                    email_status: verif.status,
+                    email_verificado_em: new Date().toISOString(),
+                  })
+                  .eq('id', contatoAlvo.id);
+              } catch (errVerif) {
+                console.warn(`Falha ao verificar ${contatoAlvo.email} no motor:`, errVerif);
+              }
+            }
+
+            if (podeEnviarEmail(contatoAlvo.email_status)) {
+              destinoEnvio = contatoAlvo.email.trim().toLowerCase();
+            } else {
+              pularMotivo = `e-mail não elegível (${contatoAlvo.email_status})`;
+            }
           } else {
-            pularMotivo = contatoAlvo?.email
-              ? `e-mail não elegível (${contatoAlvo.email_status})`
+            pularMotivo = contatoAlvo?.descadastrado
+              ? 'contato descadastrado'
               : 'contato sem e-mail';
           }
         }
@@ -572,6 +597,7 @@ export async function executarMotorSequencias(options?: {
               escolaId: inscricao.escola_id,
               contatoId: item.contato_id,
               emRespostaA,
+              filaEnvioId: item.id,
             });
           } catch (errEnvio) {
             const msgEnvio = errEnvio instanceof Error ? errEnvio.message : String(errEnvio);
@@ -584,13 +610,16 @@ export async function executarMotorSequencias(options?: {
             throw errEnvio;
           }
 
-          // Sucesso no envio: atualiza fila
+          // Sucesso no envio: atualiza fila com messageId e status enviado_brevo
+          const enviadoEmIso = new Date().toISOString();
           await supabaseAdmin
             .from('fila_envios')
             .update({
               status: 'enviado',
-              enviado_em: new Date().toISOString(),
+              enviado_em: enviadoEmIso,
               provider_message_id: resultadoEnvio.provedorMessageId || null,
+              delivery_status: 'enviado_brevo',
+              delivery_evento_em: enviadoEmIso,
               erro: null,
             })
             .eq('id', item.id);
@@ -629,6 +658,8 @@ export async function executarMotorSequencias(options?: {
           .from('fila_envios')
           .update({
             status: 'erro',
+            delivery_status: 'erro',
+            delivery_evento_em: new Date().toISOString(),
             erro: msg,
           })
           .eq('id', item.id);

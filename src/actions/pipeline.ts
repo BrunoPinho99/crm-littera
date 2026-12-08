@@ -116,7 +116,15 @@ function mapInteracaoToMessage(item: Interacao, fallbackDmId: string): Message |
   let deliveryStatus: Message['delivery_status'] = isInbound ? 'replied' : 'sent';
   if (statusEntrega === 'entregue') deliveryStatus = 'delivered';
   else if (statusEntrega === 'aberto' || statusEntrega === 'clicado') deliveryStatus = 'opened';
-  else if (statusEntrega.includes('bounce') || statusEntrega === 'erro') deliveryStatus = 'failed';
+  else if (
+    statusEntrega.includes('bounce') ||
+    statusEntrega === 'erro' ||
+    statusEntrega === 'bloqueado' ||
+    statusEntrega === 'email_invalido' ||
+    statusEntrega === 'spam'
+  ) {
+    deliveryStatus = 'failed';
+  }
 
   return {
     id: item.id,

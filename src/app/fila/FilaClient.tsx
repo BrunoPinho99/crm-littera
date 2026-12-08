@@ -20,6 +20,7 @@ import {
   ExternalLink,
   Loader2,
   X,
+  RefreshCw,
 } from 'lucide-react';
 import {
   getFilaEnviosAction,
@@ -209,11 +210,14 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
       if (res.success) {
         const aviso = res.erros.length > 0 ? ` (${res.erros[0]})` : '';
         mostrarFeedback(
-          `Motor concluído: ${res.inscricoesProcessadas} inscrições · ${res.enviosRealizados} envio(s).${aviso}`,
+          `Ciclo executado: ${res.inscricoesProcessadas} inscrição(ões) processada(s) · ${res.enviosRealizados} envio(s).${aviso}`,
           res.erros.length > 0 ? 'aviso' : 'ok'
         );
       } else {
-        mostrarFeedback('Falha na execução do motor de sequências.', 'aviso');
+        mostrarFeedback(
+          `Falha ao executar 1 ciclo${res.erros?.[0] ? `: ${res.erros[0]}` : '.'}`,
+          'aviso'
+        );
       }
     } catch (err) {
       console.error(err);
@@ -266,21 +270,76 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
     { id: 'todos', label: 'Todos' },
   ];
 
-  const formatStatusBadge = (status: string) => {
-    switch (status) {
+  const formatStatusBadge = (item: FilaItemCompleto): { label: string; sub?: string; cls: string } => {
+    const delivery = (item.delivery_status || '').trim().toLowerCase();
+    const det = (item.delivery_detalhes || {}) as Record<string, unknown>;
+    const aberturas = typeof det.aberturas === 'number' ? det.aberturas : 0;
+
+    if (item.status === 'erro' || delivery === 'erro') {
+      return {
+        label: 'Erro',
+        cls: 'bg-[#EF4444]/10 text-[#EF4444] border-[#EF4444]/25',
+      };
+    }
+
+    if (
+      delivery === 'bounce_permanente' ||
+      delivery === 'bounce_temporario' ||
+      delivery === 'email_invalido' ||
+      delivery === 'bloqueado' ||
+      delivery === 'spam'
+    ) {
+      const subMap: Record<string, string> = {
+        bounce_permanente: 'Hard bounce',
+        bounce_temporario: 'Soft bounce',
+        email_invalido: 'E-mail inválido',
+        bloqueado: 'Bloqueado',
+        spam: 'Spam',
+      };
+      return {
+        label: 'Bounce',
+        sub: subMap[delivery],
+        cls: 'bg-[#EF4444]/10 text-[#EF4444] border-[#EF4444]/25',
+      };
+    }
+
+    if (delivery === 'aberto' || delivery === 'clicado') {
+      const sufixo =
+        delivery === 'clicado'
+          ? 'Clicado'
+          : aberturas > 1
+            ? `${aberturas}x`
+            : undefined;
+      return {
+        label: 'Aberto',
+        sub: sufixo,
+        cls: 'bg-sky-500/15 text-sky-400 border-sky-500/30',
+      };
+    }
+
+    if (delivery === 'entregue') {
+      return {
+        label: 'Entregue',
+        cls: 'bg-[#10B981]/15 text-[#10B981] border-[#10B981]/30',
+      };
+    }
+
+    switch (item.status) {
       case 'enviado':
         return {
-          label: 'Enviado',
-          cls: 'bg-[#10B981]/10 text-[#10B981] border-[#10B981]/25',
+          label: item.canal === 'email' ? 'Enviado ao Brevo' : 'Enviado',
+          cls: 'bg-[#F97316]/12 text-[#F97316] border-[#F97316]/30',
         };
       case 'aguardando_aprovacao':
         return {
-          label: 'Aguardando',
+          label: 'Agendado',
+          sub: 'Aguardando aprovação',
           cls: 'bg-[#F97316]/15 text-[#F97316] border-[#F97316]/30',
         };
       case 'aprovado':
         return {
-          label: 'Aprovado',
+          label: 'Agendado',
+          sub: 'Pronto p/ envio',
           cls: 'bg-white/10 text-[#FAFAFA] border-white/15',
         };
       case 'descartado':
@@ -290,7 +349,7 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
         };
       default:
         return {
-          label: status,
+          label: item.status,
           cls: 'bg-[#EF4444]/10 text-[#EF4444] border-[#EF4444]/25',
         };
     }
@@ -336,6 +395,17 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
         <div className="flex items-center gap-2.5 flex-wrap">
           <button
             type="button"
+            onClick={() => carregarItens(statusFiltro)}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#141417] hover:bg-white/10 text-[#9CA3AF] hover:text-[#FAFAFA] border border-white/8 transition cursor-pointer disabled:opacity-50"
+            title="Recarregar status da fila e confirmações do webhook Brevo"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#F97316]' : ''}`} />
+            <span>Atualizar</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleExecutarMotorAgora}
             disabled={isMotorRunning}
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium bg-[#1A1A1E] hover:bg-white/10 text-[#FAFAFA] border border-white/8 transition cursor-pointer disabled:opacity-50"
@@ -346,7 +416,7 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
             ) : (
               <Play className="w-3.5 h-3.5 fill-current text-[#F97316]" />
             )}
-            <span>{isMotorRunning ? 'Processando...' : 'Processar motor agora'}</span>
+            <span>{isMotorRunning ? 'Executando ciclo...' : 'Executar 1 ciclo agora'}</span>
           </button>
 
           {statusFiltro === 'aguardando_aprovacao' && itens.length > 0 && (
@@ -423,7 +493,7 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
       ) : (
         <div className="space-y-3">
           {itens.map((item) => {
-            const statusMeta = formatStatusBadge(item.status);
+            const statusMeta = formatStatusBadge(item);
             return (
               <div
                 key={item.id}
@@ -460,9 +530,12 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
                       )}
 
                       <span
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-medium border ${statusMeta.cls}`}
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-medium border ${statusMeta.cls}`}
                       >
-                        {statusMeta.label}
+                        <span>{statusMeta.label}</span>
+                        {statusMeta.sub && (
+                          <span className="opacity-75">· {statusMeta.sub}</span>
+                        )}
                       </span>
                     </div>
 
@@ -479,7 +552,7 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
                       <span className="text-[#52525B]">·</span>
                       <span className="flex items-center gap-1 font-mono tabular-nums text-[11px]">
                         <Clock className="w-3.5 h-3.5 text-[#52525B]" />
-                        {new Date(item.agendado_para).toLocaleString('pt-BR', {
+                        {new Date(item.enviado_em || item.agendado_para).toLocaleString('pt-BR', {
                           timeZone: 'America/Sao_Paulo',
                           day: '2-digit',
                           month: '2-digit',
@@ -488,6 +561,17 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
                         })}{' '}
                         BRT
                       </span>
+                      {item.provider_message_id && (
+                        <>
+                          <span className="text-[#52525B]">·</span>
+                          <span
+                            className="px-2 py-0.5 rounded-md bg-[#0E0E11] border border-white/8 font-mono text-[10px] text-[#9CA3AF] truncate max-w-[260px]"
+                            title={`Message-ID: ${item.provider_message_id}`}
+                          >
+                            ID: {item.provider_message_id}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -613,9 +697,14 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
                 </div>
 
                 {item.erro && (
-                  <div className="flex items-center gap-2 text-xs text-[#F97316] bg-[#F97316]/10 border border-[#F97316]/25 rounded-xl px-3 py-2">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{item.erro}</span>
+                  <div className="flex items-start gap-2 text-xs text-[#EF4444] bg-[#EF4444]/10 border border-[#EF4444]/25 rounded-xl px-3.5 py-2.5">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5 min-w-0">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-[#EF4444]/80 block">
+                        Motivo da trava / erro
+                      </span>
+                      <span className="break-words block text-[#FAFAFA]/90">{item.erro}</span>
+                    </div>
                   </div>
                 )}
               </div>

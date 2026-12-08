@@ -605,7 +605,11 @@ export async function getFilaEnviosAction(filtroStatus?: string): Promise<
     .from('fila_envios')
     .select('*, inscricoes(escola_id, escolas(nome)), contatos(nome, cargo), sequencia_passos(ordem)');
 
-  if (filtroStatus && filtroStatus !== 'todos') {
+  if (filtroStatus === 'erro') {
+    query = query.or(
+      'status.eq.erro,delivery_status.in.(bounce_permanente,bounce_temporario,email_invalido,bloqueado,spam,erro)'
+    );
+  } else if (filtroStatus && filtroStatus !== 'todos') {
     query = query.eq('status', filtroStatus);
   } else if (!filtroStatus) {
     query = query.eq('status', 'aguardando_aprovacao');
@@ -636,6 +640,9 @@ export async function getFilaEnviosAction(filtroStatus?: string): Promise<
     agendado_para: item.agendado_para,
     enviado_em: item.enviado_em,
     provider_message_id: item.provider_message_id || null,
+    delivery_status: item.delivery_status || null,
+    delivery_evento_em: item.delivery_evento_em || null,
+    delivery_detalhes: item.delivery_detalhes || null,
     erro: item.erro,
     criado_em: item.criado_em,
     escolaNome: item.inscricoes?.escolas?.nome || 'Escola',
@@ -918,12 +925,26 @@ export async function executarMotorAction(forcarJanela: boolean = false): Promis
 }> {
   await requireUser();
   const { executarMotorSequencias } = await import('@/lib/sequencias/motor');
-  const resultado = await executarMotorSequencias({ forcarJanela });
+  const { executarRotinaComRegistro } = await import('@/lib/monitoramento/rotinas');
+
+  const execucao = await executarRotinaComRegistro('cron_sequencias', async () => {
+    return await executarMotorSequencias({ forcarJanela });
+  });
+
+  const resultado = execucao.resultado ?? {
+    executou: false,
+    motivo: execucao.erro || 'erro_interno',
+    inscricoesProcessadas: 0,
+    enviosRealizados: 0,
+    erros: execucao.erro ? [execucao.erro] : [],
+  };
+
   revalidatePath('/fila');
   revalidatePath('/sequencias');
+  revalidatePath('/saude');
   revalidatePath('/');
   return {
-    success: true,
+    success: execucao.sucesso,
     ...resultado,
   };
 }

@@ -27,10 +27,33 @@ export interface CustoDiarioServico {
   total: number;
 }
 
+export interface EnvioBrevoTelemetria {
+  id: string;
+  tipo: 'email_enviado' | 'email_erro';
+  para: string;
+  assunto: string | null;
+  statusEntrega: string;
+  messageId: string | null;
+  motivoErro: string | null;
+  criadoEm: string;
+  eventoEm: string | null;
+  isTeste: boolean;
+}
+
+export interface ResumoBrevo7d {
+  totalEnviados: number;
+  entregues: number;
+  abertos: number;
+  bounces: number;
+  erros: number;
+}
+
 export interface DadosPainelSaude {
   rotinas: Record<TipoRotina, RotinaExecucao | null>;
   funilSemanal: FunilSemanal;
   entregabilidadeCaixas: MetricasEntregabilidadeCaixa[];
+  resumoBrevo7d: ResumoBrevo7d;
+  ultimosEnviosBrevo: EnvioBrevoTelemetria[];
   custos30Dias: CustoDiarioServico[];
   totalCusto30Dias: number;
   diasRestantesBase: number;
@@ -198,10 +221,78 @@ export async function getDadosPainelSaudeAction(): Promise<DadosPainelSaude> {
 
   const alertasAtivos = (alertasRaw || []) as AlertaSistema[];
 
+  // 7. Telemetria ponta a ponta dos envios Brevo (últimos 7 dias + últimas 10 interações)
+  const { data: brevoRaw } = await supabase
+    .from('interacoes')
+    .select('id, tipo, assunto, provedor_message_id, metadata, criado_em')
+    .in('tipo', ['email_enviado', 'email_erro'])
+    .gte('criado_em', data7DiasAtras)
+    .order('criado_em', { ascending: false })
+    .limit(100);
+
+  const resumoBrevo7d: ResumoBrevo7d = {
+    totalEnviados: 0,
+    entregues: 0,
+    abertos: 0,
+    bounces: 0,
+    erros: 0,
+  };
+
+  const ultimosEnviosBrevo: EnvioBrevoTelemetria[] = [];
+
+  for (const row of brevoRaw || []) {
+    const meta = (row.metadata && typeof row.metadata === 'object' ? row.metadata : {}) as Record<
+      string,
+      unknown
+    >;
+    const statusEntregaRaw =
+      typeof meta.status_entrega === 'string'
+        ? meta.status_entrega
+        : row.tipo === 'email_erro'
+          ? 'erro'
+          : 'enviado_brevo';
+
+    if (row.tipo === 'email_erro' || statusEntregaRaw === 'erro') {
+      resumoBrevo7d.erros += 1;
+    } else {
+      resumoBrevo7d.totalEnviados += 1;
+      if (statusEntregaRaw === 'entregue') {
+        resumoBrevo7d.entregues += 1;
+      } else if (statusEntregaRaw === 'aberto' || statusEntregaRaw === 'clicado') {
+        resumoBrevo7d.entregues += 1;
+        resumoBrevo7d.abertos += 1;
+      } else if (
+        statusEntregaRaw.includes('bounce') ||
+        statusEntregaRaw === 'bloqueado' ||
+        statusEntregaRaw === 'email_invalido' ||
+        statusEntregaRaw === 'spam'
+      ) {
+        resumoBrevo7d.bounces += 1;
+      }
+    }
+
+    if (ultimosEnviosBrevo.length < 10) {
+      ultimosEnviosBrevo.push({
+        id: row.id as string,
+        tipo: (row.tipo as 'email_enviado' | 'email_erro') || 'email_enviado',
+        para: typeof meta.para === 'string' ? meta.para : '—',
+        assunto: (row.assunto as string | null) || null,
+        statusEntrega: statusEntregaRaw,
+        messageId: (row.provedor_message_id as string | null) || null,
+        motivoErro: typeof meta.motivo_erro === 'string' ? meta.motivo_erro : null,
+        criadoEm: row.criado_em as string,
+        eventoEm: typeof meta.ultimo_evento_em === 'string' ? meta.ultimo_evento_em : null,
+        isTeste: Boolean(meta.isTeste),
+      });
+    }
+  }
+
   return {
     rotinas,
     funilSemanal,
     entregabilidadeCaixas,
+    resumoBrevo7d,
+    ultimosEnviosBrevo,
     custos30Dias,
     totalCusto30Dias: Number(totalCusto30Dias.toFixed(2)),
     diasRestantesBase,

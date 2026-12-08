@@ -37,9 +37,11 @@ export type FonteContato =
 
 export type TipoInteracao = 
   | 'email_enviado' 
+  | 'email_erro'
   | 'email_respondido' 
   | 'email_bounce' 
   | 'email_aberto' 
+  | 'email_resposta_automatica'
   | 'descadastro' 
   | 'whatsapp' 
   | 'instagram'
@@ -311,6 +313,9 @@ export interface FilaEnvio {
   agendado_para: string;
   enviado_em: string | null;
   provider_message_id?: string | null;
+  delivery_status?: string | null;
+  delivery_evento_em?: string | null;
+  delivery_detalhes?: Record<string, unknown> | null;
   erro: string | null;
   criado_em: string;
 }

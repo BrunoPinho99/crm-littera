@@ -20,7 +20,7 @@ type BrevoEventType =
   | 'blocked'
   | 'error';
 
-interface BrevoWebhookPayload {
+export interface BrevoWebhookPayload {
   event?: string;
   email?: string;
   'message-id'?: string;
@@ -34,8 +34,8 @@ interface BrevoWebhookPayload {
   tag?: string;
 }
 
-const EVENT_TO_STATUS: Record<string, string> = {
-  request: 'enviado',
+export const BREVO_EVENT_TO_STATUS: Record<string, string> = {
+  request: 'enviado_brevo',
   delivered: 'entregue',
   opened: 'aberto',
   unique_opened: 'aberto',
@@ -50,6 +50,45 @@ const EVENT_TO_STATUS: Record<string, string> = {
   blocked: 'bloqueado',
   error: 'erro',
 };
+
+const ORDEM_PROGRESSAO_POSITIVA: Record<string, number> = {
+  enviado: 1,
+  enviado_brevo: 1,
+  adiado: 1,
+  entregue: 2,
+  aberto: 3,
+  clicado: 4,
+};
+
+const STATUS_NEGATIVOS_TERMINAIS = new Set([
+  'bounce_permanente',
+  'email_invalido',
+  'bloqueado',
+  'spam',
+  'descadastrado',
+  'erro',
+]);
+
+/**
+ * Resolve qual status deve prevalecer para evitar que um evento atrasado de 'delivered'
+ * rebaixe um envio que já foi registrado como 'aberto' ou 'clicado'.
+ */
+export function resolverStatusEntrega(atual: string | null | undefined, novo: string): string {
+  const atualNorm = (atual || '').trim().toLowerCase();
+  const novoNorm = novo.trim().toLowerCase();
+
+  if (!atualNorm) return novoNorm;
+  if (STATUS_NEGATIVOS_TERMINAIS.has(novoNorm)) return novoNorm;
+  if (STATUS_NEGATIVOS_TERMINAIS.has(atualNorm)) return atualNorm;
+  if (novoNorm === 'bounce_temporario') return novoNorm;
+
+  const rankAtual = ORDEM_PROGRESSAO_POSITIVA[atualNorm] || 0;
+  const rankNovo = ORDEM_PROGRESSAO_POSITIVA[novoNorm] || 0;
+  if (rankAtual > rankNovo && rankNovo > 0) {
+    return atualNorm;
+  }
+  return novoNorm;
+}
 
 /**
  * Valida o segredo do webhook do Brevo (se configurado em BREVO_WEBHOOK_SECRET).
@@ -91,86 +130,121 @@ function normalizarTimestamp(payload: BrevoWebhookPayload): string {
   return new Date().toISOString();
 }
 
-export async function POST(request: NextRequest) {
-  if (!verificarSegredoBrevo(request)) {
-    return NextResponse.json(
-      { error: 'Token de autenticação do webhook Brevo inválido ou ausente.' },
-      { status: 401 }
-    );
-  }
+function gerarVariantesMessageId(rawMessageId: string): string[] {
+  if (!rawMessageId) return [];
+  const semColchetes = rawMessageId.replace(/^<|>$/g, '');
+  const comColchetes = `<${semColchetes}>`;
+  return Array.from(new Set([rawMessageId, semColchetes, comColchetes].filter(Boolean)));
+}
 
-  let payload: BrevoWebhookPayload;
-  try {
-    payload = (await request.json()) as BrevoWebhookPayload;
-  } catch {
-    return NextResponse.json({ error: 'Payload JSON inválido.' }, { status: 400 });
-  }
-
-  const event = String(payload.event || '').toLowerCase() as BrevoEventType;
+async function processarEventoBrevo(payload: BrevoWebhookPayload) {
+  const event = String(payload.event || '').trim().toLowerCase() as BrevoEventType;
   const email = payload.email ? String(payload.email).trim().toLowerCase() : '';
   const rawMessageId = String(payload['message-id'] || payload.messageId || '').trim();
 
   if (!event) {
-    return NextResponse.json({ received: true, ignored: true, reason: 'missing_event' });
+    return { received: true, ignored: true, reason: 'missing_event' };
   }
 
-  const statusEntrega = EVENT_TO_STATUS[event] || event;
+  const statusEntrega = BREVO_EVENT_TO_STATUS[event] || event;
   const eventoEm = normalizarTimestamp(payload);
+  const msgIds = gerarVariantesMessageId(rawMessageId);
 
-  // 1. Localiza a interação original pelo provedor_message_id (com ou sem < >)
-  let interacao: {
+  interface InteracaoBrevoRow {
     id: string;
     escola_id: string | null;
     contato_id: string | null;
     metadata: Record<string, unknown> | null;
-  } | null = null;
+  }
 
-  if (rawMessageId) {
-    const semColchetes = rawMessageId.replace(/^<|>$/g, '');
-    const comColchetes = `<${semColchetes}>`;
+  interface FilaBrevoRow {
+    id: string;
+    inscricao_id: string;
+    contato_id: string | null;
+    para: string;
+    status: string;
+    delivery_status: string | null;
+    delivery_detalhes: Record<string, unknown> | null;
+  }
 
-    const { data } = await supabaseAdmin
-      .from('interacoes')
-      .select('id, escola_id, contato_id, metadata')
-      .in('provedor_message_id', [rawMessageId, semColchetes, comColchetes])
-      .order('criado_em', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+  let interacao: InteracaoBrevoRow | null = null;
+  let filaItem: FilaBrevoRow | null = null;
 
-    if (data) {
-      interacao = data as {
-        id: string;
-        escola_id: string | null;
-        contato_id: string | null;
-        metadata: Record<string, unknown> | null;
-      };
+  if (msgIds.length > 0) {
+    const [{ data: interacaoData }, { data: filaData }] = await Promise.all([
+      supabaseAdmin
+        .from('interacoes')
+        .select('id, escola_id, contato_id, metadata')
+        .in('provedor_message_id', msgIds)
+        .order('criado_em', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      supabaseAdmin
+        .from('fila_envios')
+        .select('id, inscricao_id, contato_id, para, status, delivery_status, delivery_detalhes')
+        .in('provider_message_id', msgIds)
+        .order('criado_em', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
+
+    if (interacaoData) {
+      interacao = interacaoData as InteracaoBrevoRow;
+    }
+    if (filaData) {
+      filaItem = filaData as FilaBrevoRow;
     }
   }
 
-  // 2. Atualiza metadata da interação com rastreamento de entrega/abertura/clique/bounce
+  // Ignora eventos gerados exclusivamente pela cópia de auditoria BREVO_AUDIT_BCC
+  const auditBcc = process.env.BREVO_AUDIT_BCC?.trim().toLowerCase();
+  const destinatarioOriginal = (
+    filaItem?.para ||
+    (interacao?.metadata?.para ? String(interacao.metadata.para) : '')
+  )
+    .trim()
+    .toLowerCase();
+  if (auditBcc && email && email === auditBcc && destinatarioOriginal && destinatarioOriginal !== auditBcc) {
+    return {
+      received: true,
+      ignored: true,
+      reason: 'audit_bcc_copy',
+      event,
+    };
+  }
+
+  const isOpen = event === 'opened' || event === 'unique_opened' || event === 'proxy_open';
+  const isClick = event === 'click';
+  const isBounceDefinitivo = event === 'hard_bounce' || event === 'invalid_email' || event === 'blocked';
+  const isBounceTemporario = event === 'soft_bounce';
+  const isOptOut = event === 'spam' || event === 'unsubscribed';
+  const isFalhaEntrega = isBounceDefinitivo || isBounceTemporario || isOptOut || event === 'error';
+
+  const novoEventoLog = {
+    event,
+    status: statusEntrega,
+    em: eventoEm,
+    ...(payload.link ? { link: payload.link } : {}),
+    ...(payload.reason ? { reason: payload.reason } : {}),
+  };
+
+  let statusFinalPersistido = statusEntrega;
+
+  // 1. Atualiza metadata da interação
   if (interacao) {
     const prevMeta = (interacao.metadata && typeof interacao.metadata === 'object'
       ? interacao.metadata
       : {}) as Record<string, unknown>;
 
     const prevEventos = Array.isArray(prevMeta.eventos_brevo) ? prevMeta.eventos_brevo : [];
-    const novoEvento = {
-      event,
-      status: statusEntrega,
-      em: eventoEm,
-      ...(payload.link ? { link: payload.link } : {}),
-      ...(payload.reason ? { reason: payload.reason } : {}),
-    };
-
     const aberturasPrev = typeof prevMeta.aberturas === 'number' ? prevMeta.aberturas : 0;
     const cliquesPrev = typeof prevMeta.cliques === 'number' ? prevMeta.cliques : 0;
-
-    const isOpen = event === 'opened' || event === 'unique_opened' || event === 'proxy_open';
-    const isClick = event === 'click';
+    const statusAtualInteracao = typeof prevMeta.status_entrega === 'string' ? prevMeta.status_entrega : null;
+    statusFinalPersistido = resolverStatusEntrega(statusAtualInteracao, statusEntrega);
 
     const nextMeta: Record<string, unknown> = {
       ...prevMeta,
-      status_entrega: statusEntrega,
+      status_entrega: statusFinalPersistido,
       ultimo_evento_brevo: event,
       ultimo_evento_em: eventoEm,
       aberturas: isOpen ? aberturasPrev + 1 : aberturasPrev,
@@ -180,7 +254,7 @@ export async function POST(request: NextRequest) {
       ...(isClick && !prevMeta.clicado_em ? { clicado_em: eventoEm } : {}),
       ...(payload.link ? { ultimo_link_clicado: payload.link } : {}),
       ...(payload.reason ? { motivo_erro: payload.reason } : {}),
-      eventos_brevo: [...prevEventos.slice(-19), novoEvento],
+      eventos_brevo: [...prevEventos.slice(-19), novoEventoLog],
     };
 
     await supabaseAdmin
@@ -189,50 +263,124 @@ export async function POST(request: NextRequest) {
       .eq('id', interacao.id);
   }
 
+  // 2. Atualiza o registro correspondente em fila_envios pelo provider_message_id
+  if (filaItem) {
+    const prevDet = (filaItem.delivery_detalhes && typeof filaItem.delivery_detalhes === 'object'
+      ? filaItem.delivery_detalhes
+      : {}) as Record<string, unknown>;
+    const prevEventos = Array.isArray(prevDet.eventos_brevo) ? prevDet.eventos_brevo : [];
+    const aberturasPrev = typeof prevDet.aberturas === 'number' ? prevDet.aberturas : 0;
+    const cliquesPrev = typeof prevDet.cliques === 'number' ? prevDet.cliques : 0;
+    const statusFilaAtual = filaItem.delivery_status || null;
+    const statusFilaFinal = resolverStatusEntrega(statusFilaAtual, statusEntrega);
+    statusFinalPersistido = statusFilaFinal;
+
+    const nextDet: Record<string, unknown> = {
+      ...prevDet,
+      status_entrega: statusFilaFinal,
+      ultimo_evento_brevo: event,
+      ultimo_evento_em: eventoEm,
+      aberturas: isOpen ? aberturasPrev + 1 : aberturasPrev,
+      cliques: isClick ? cliquesPrev + 1 : cliquesPrev,
+      ...(event === 'delivered' && !prevDet.entregue_em ? { entregue_em: eventoEm } : {}),
+      ...(isOpen && !prevDet.aberto_em ? { aberto_em: eventoEm } : {}),
+      ...(isClick && !prevDet.clicado_em ? { clicado_em: eventoEm } : {}),
+      ...(payload.link ? { ultimo_link_clicado: payload.link } : {}),
+      ...(payload.reason ? { motivo_erro: payload.reason } : {}),
+      eventos_brevo: [...prevEventos.slice(-19), novoEventoLog],
+    };
+
+    const filaUpdate: Record<string, unknown> = {
+      delivery_status: statusFilaFinal,
+      delivery_evento_em: eventoEm,
+      delivery_detalhes: nextDet,
+    };
+
+    if (isFalhaEntrega) {
+      filaUpdate.erro = payload.reason
+        ? `Brevo (${event}): ${payload.reason}`
+        : `Brevo reportou evento: ${event}`;
+    } else if (event === 'delivered' && filaItem.status === 'enviado') {
+      filaUpdate.erro = null;
+    }
+
+    await supabaseAdmin
+      .from('fila_envios')
+      .update(filaUpdate)
+      .eq('id', filaItem.id);
+  }
+
+  let contatoIdAlvo = interacao?.contato_id || filaItem?.contato_id || null;
+  let escolaIdAlvo = interacao?.escola_id || null;
+
+  if (!escolaIdAlvo && filaItem?.inscricao_id) {
+    const { data: insc } = await supabaseAdmin
+      .from('inscricoes')
+      .select('escola_id, contato_id')
+      .eq('id', filaItem.inscricao_id)
+      .maybeSingle();
+    if (insc) {
+      escolaIdAlvo = (insc.escola_id as string | null) || null;
+      contatoIdAlvo = contatoIdAlvo || (insc.contato_id as string | null) || null;
+    }
+  }
+
   // 3. Higiene automática de lista e proteção de entregabilidade
-  if (email && (event === 'unsubscribed' || event === 'spam')) {
+  if (email && isOptOut) {
     await supabaseAdmin.from('descadastros').upsert(
       {
         email,
-        escola_id: interacao?.escola_id ?? null,
-        contato_id: interacao?.contato_id ?? null,
+        escola_id: escolaIdAlvo,
+        contato_id: contatoIdAlvo,
         motivo: event === 'spam' ? 'Marcado como spam (Brevo webhook)' : 'Descadastro via Brevo webhook',
       },
       { onConflict: 'email' }
     );
   }
 
-  if (event === 'hard_bounce' || event === 'invalid_email') {
-    if (interacao?.contato_id) {
+  // Em hard_bounce, invalid_email ou blocked, marca o e-mail como inválido para nunca tentar reenviar
+  if (isBounceDefinitivo) {
+    const agoraIso = new Date().toISOString();
+    if (contatoIdAlvo) {
       await supabaseAdmin
         .from('contatos')
-        .update({ email_status: 'invalido', atualizado_em: new Date().toISOString() })
-        .eq('id', interacao.contato_id);
-    } else if (email) {
+        .update({ email_status: 'invalido', email_verificado_em: agoraIso, atualizado_em: agoraIso })
+        .eq('id', contatoIdAlvo);
+    }
+    if (email) {
       await supabaseAdmin
         .from('contatos')
-        .update({ email_status: 'invalido', atualizado_em: new Date().toISOString() })
+        .update({ email_status: 'invalido', email_verificado_em: agoraIso, atualizado_em: agoraIso })
         .ilike('email', email);
+      await supabaseAdmin
+        .from('escolas')
+        .update({ email_geral_status: 'invalido', email_geral_verificado_em: agoraIso, atualizado_em: agoraIso })
+        .ilike('email_geral', email);
     }
   }
 
-  const isBounceDefinitivo = event === 'hard_bounce' || event === 'invalid_email';
-  const isOptOut = event === 'spam' || event === 'unsubscribed';
-
   // Registra o bounce na timeline (o motor usa isso como condição de parada)
-  if (isBounceDefinitivo && interacao?.escola_id) {
+  if (isBounceDefinitivo && escolaIdAlvo) {
     await supabaseAdmin.from('interacoes').insert({
-      escola_id: interacao.escola_id,
-      contato_id: interacao.contato_id,
+      escola_id: escolaIdAlvo,
+      contato_id: contatoIdAlvo,
       tipo: 'email_bounce',
-      assunto: `Bounce definitivo: ${email || 'destinatário'}`,
+      assunto: event === 'blocked'
+        ? `Bloqueio no Brevo: ${email || 'destinatário'}`
+        : `Bounce definitivo: ${email || 'destinatário'}`,
       conteudo: payload.reason || null,
-      metadata: { origem: 'brevo_webhook', event, email, interacao_original_id: interacao.id },
+      metadata: {
+        origem: 'brevo_webhook',
+        event,
+        email,
+        interacao_original_id: interacao?.id || null,
+        fila_id: filaItem?.id || null,
+      },
     });
   }
 
-  // Encerra sequências ativas/pausadas do contato e descarta o que estava na fila
-  if (interacao?.contato_id && (isBounceDefinitivo || isOptOut)) {
+  // Encerra sequências ativas/pausadas do contato e descarta passos futuros pendentes
+  if (contatoIdAlvo && (isBounceDefinitivo || isOptOut)) {
     const { data: inscricoesAfetadas } = await supabaseAdmin
       .from('inscricoes')
       .update({
@@ -240,7 +388,7 @@ export async function POST(request: NextRequest) {
         motivo_fim: `Brevo: ${event}`,
         atualizado_em: new Date().toISOString(),
       })
-      .eq('contato_id', interacao.contato_id)
+      .eq('contato_id', contatoIdAlvo)
       .in('status', ['ativa', 'pausada'])
       .select('id');
 
@@ -254,14 +402,53 @@ export async function POST(request: NextRequest) {
     }
 
     if (isOptOut) {
-      await supabaseAdmin.from('contatos').update({ descadastrado: true }).eq('id', interacao.contato_id);
+      await supabaseAdmin.from('contatos').update({ descadastrado: true }).eq('id', contatoIdAlvo);
     }
   }
 
-  return NextResponse.json({
+  return {
     received: true,
     event,
-    status_entrega: statusEntrega,
+    status_entrega: statusFinalPersistido,
     interacao_atualizada: Boolean(interacao),
-  });
+    fila_atualizada: Boolean(filaItem),
+  };
+}
+
+export async function POST(request: NextRequest) {
+  if (!verificarSegredoBrevo(request)) {
+    return NextResponse.json(
+      { error: 'Token de autenticação do webhook Brevo inválido ou ausente.' },
+      { status: 401 }
+    );
+  }
+
+  let rawBody: unknown;
+  try {
+    rawBody = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Payload JSON inválido.' }, { status: 400 });
+  }
+
+  if (Array.isArray(rawBody)) {
+    const resultados = [];
+    for (const item of rawBody) {
+      if (item && typeof item === 'object') {
+        resultados.push(await processarEventoBrevo(item as BrevoWebhookPayload));
+      }
+    }
+    return NextResponse.json({
+      received: true,
+      batch: true,
+      total: resultados.length,
+      resultados,
+    });
+  }
+
+  if (!rawBody || typeof rawBody !== 'object') {
+    return NextResponse.json({ error: 'Payload JSON inválido.' }, { status: 400 });
+  }
+
+  const resultado = await processarEventoBrevo(rawBody as BrevoWebhookPayload);
+  return NextResponse.json(resultado);
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useTransition } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   Activity,
@@ -610,6 +611,113 @@ export default function SaudeClient({ initialDados }: SaudeClientProps) {
                       </tr>
                     );
                   })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      {/* Rastreamento Brevo & Webhooks (Últimos 7 dias) */}
+      <div className="space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Send className="w-5 h-5 text-orange-500" />
+            <h2 className="text-lg font-bold text-slate-900 dark:text-neutral-100">
+              Rastreamento Brevo &amp; Webhooks (Últimos 7 dias)
+            </h2>
+          </div>
+          <Link
+            href="/fila"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-orange-600 dark:text-orange-400 hover:underline"
+          >
+            <span>Abrir Fila de Envios</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-950">
+            <span className="text-[11px] text-slate-500 dark:text-neutral-400">Enviados ao Brevo</span>
+            <div className="mt-1 text-xl font-bold font-mono text-slate-900 dark:text-neutral-100">
+              {dados.resumoBrevo7d.totalEnviados}
+            </div>
+          </div>
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-950">
+            <span className="text-[11px] text-slate-500 dark:text-neutral-400">Confirmados Entregues</span>
+            <div className="mt-1 text-xl font-bold font-mono text-emerald-600 dark:text-emerald-400">
+              {dados.resumoBrevo7d.entregues}
+            </div>
+          </div>
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-950">
+            <span className="text-[11px] text-slate-500 dark:text-neutral-400">Abertos / Clicados</span>
+            <div className="mt-1 text-xl font-bold font-mono text-sky-600 dark:text-sky-400">
+              {dados.resumoBrevo7d.abertos}
+            </div>
+          </div>
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-950">
+            <span className="text-[11px] text-slate-500 dark:text-neutral-400">Bounces / Bloqueios</span>
+            <div className="mt-1 text-xl font-bold font-mono text-amber-600 dark:text-amber-400">
+              {dados.resumoBrevo7d.bounces}
+            </div>
+          </div>
+          <div className="p-4 rounded-xl border border-slate-200 dark:border-neutral-800 bg-white dark:bg-neutral-950">
+            <span className="text-[11px] text-slate-500 dark:text-neutral-400">Erros de API</span>
+            <div className="mt-1 text-xl font-bold font-mono text-red-600 dark:text-red-400">
+              {dados.resumoBrevo7d.erros}
+            </div>
+          </div>
+        </div>
+
+        <div className="border border-slate-200 dark:border-neutral-800 rounded-2xl bg-white dark:bg-neutral-950 overflow-hidden shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-slate-50 dark:bg-neutral-900/80 border-b border-slate-200 dark:border-neutral-800 text-slate-600 dark:text-neutral-400 font-semibold">
+                <tr>
+                  <th className="py-3 px-4">Destinatário</th>
+                  <th className="py-3 px-4">Status Brevo</th>
+                  <th className="py-3 px-4">Message-ID</th>
+                  <th className="py-3 px-4">Data</th>
+                  <th className="py-3 px-4">Detalhe / Erro</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-neutral-900 text-slate-700 dark:text-neutral-300">
+                {dados.ultimosEnviosBrevo.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-6 text-center text-slate-400 dark:text-neutral-500">
+                      Nenhum envio registrado para o Brevo nos últimos 7 dias.
+                    </td>
+                  </tr>
+                ) : (
+                  dados.ultimosEnviosBrevo.map((env) => (
+                    <tr key={env.id} className="hover:bg-slate-50/50 dark:hover:bg-neutral-900/40">
+                      <td className="py-3 px-4">
+                        <div className="font-mono text-slate-900 dark:text-neutral-100">
+                          {env.para}
+                          {env.isTeste && (
+                            <span className="ml-2 text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-neutral-800 text-slate-500">
+                              Teste
+                            </span>
+                          )}
+                        </div>
+                        {env.assunto && (
+                          <div className="text-[11px] text-slate-500 truncate max-w-[260px]">
+                            {env.assunto}
+                          </div>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-[11px]">{env.statusEntrega}</td>
+                      <td className="py-3 px-4 font-mono text-[11px] text-slate-500 truncate max-w-[220px]">
+                        {env.messageId || '—'}
+                      </td>
+                      <td className="py-3 px-4 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                        {formatarDataSP(env.eventoEm || env.criadoEm)}
+                      </td>
+                      <td className="py-3 px-4 text-[11px] text-red-600 dark:text-red-400 break-words max-w-[260px]">
+                        {env.motivoErro || 'OK'}
+                      </td>
+                    </tr>
+                  ))
                 )}
               </tbody>
             </table>
