@@ -182,10 +182,10 @@ def consultar_lote_hoje(url: str, key: str, data_str: str) -> Optional[Dict[str,
 
 
 def contar_qualificadas_disponiveis(url: str, key: str) -> int:
-    """Retorna a contagem de escolas qualificadas, ainda não entregues e com status 'novo'."""
+    """Retorna a contagem de escolas qualificadas, já verificadas (site/decisores), ainda não entregues e com status 'novo'."""
     endpoint = (
         f"{url}/rest/v1/escolas"
-        f"?status_qualificacao=eq.qualificado&entregue_em=is.null&status_funil=eq.novo"
+        f"?status_qualificacao=eq.qualificado&site_verificado_em=not.is.null&entregue_em=is.null&status_funil=eq.novo"
         f"&select=count"
     )
     headers = {
@@ -226,12 +226,12 @@ def contar_potencial_restante(url: str, key: str) -> Dict[str, int]:
         if cr_b and "/" in cr_b and cr_b.split("/")[1].isdigit():
             res["bruto"] = int(cr_b.split("/")[1])
 
-        r_e = requests.get(f"{url}/rest/v1/escolas?status_qualificacao=eq.enriquecido&site_verificado_em=is.null&select=count", headers=headers, timeout=10)
+        r_e = requests.get(f"{url}/rest/v1/escolas?status_qualificacao=in.(enriquecido,qualificado)&site_verificado_em=is.null&select=count", headers=headers, timeout=10)
         cr_e = r_e.headers.get("content-range")
         if cr_e and "/" in cr_e and cr_e.split("/")[1].isdigit():
             res["enriquecido_sem_site"] = int(cr_e.split("/")[1])
 
-        r_q = requests.get(f"{url}/rest/v1/escolas?status_qualificacao=eq.qualificado&entregue_em=is.null&status_funil=eq.novo&select=count", headers=headers, timeout=10)
+        r_q = requests.get(f"{url}/rest/v1/escolas?status_qualificacao=eq.qualificado&site_verificado_em=not.is.null&entregue_em=is.null&status_funil=eq.novo&select=count", headers=headers, timeout=10)
         cr_q = r_q.headers.get("content-range")
         if cr_q and "/" in cr_q and cr_q.split("/")[1].isdigit():
             res["qualificadas_nao_entregues"] = int(cr_q.split("/")[1])
@@ -243,10 +243,10 @@ def contar_potencial_restante(url: str, key: str) -> Dict[str, int]:
 
 
 def buscar_melhores_qualificadas(url: str, key: str, limite: int) -> List[Dict[str, Any]]:
-    """Busca as melhores escolas qualificadas por score desc e matriculas_em desc."""
+    """Busca as melhores escolas qualificadas e verificadas por score desc e matriculas_em desc."""
     endpoint = (
         f"{url}/rest/v1/escolas"
-        f"?status_qualificacao=eq.qualificado&entregue_em=is.null&status_funil=eq.novo"
+        f"?status_qualificacao=eq.qualificado&site_verificado_em=not.is.null&entregue_em=is.null&status_funil=eq.novo"
         f"&order=score.desc.nullslast,matriculas_em.desc.nullslast"
         f"&limit={limite}"
         f"&select=*,contatos(*)"
@@ -514,17 +514,20 @@ def executar_agente_sdr(
         for idx, esc in enumerate(escolas_para_entrega, start=1):
             logging.info(f"Personalizando lead [{idx}/{len(escolas_para_entrega)}]: {esc.get('nome')} (Score: {esc.get('score')})")
             
-            # Gera personalização validada
-            pers = gerar_pesquisa_personalizacao(esc)
-            
-            custo_p = pers.get("custo_usd", 0.0)
-            if custo_p > 0 and not dry_run:
-                tokens_totais = pers.get("tokens_input", 0) + pers.get("tokens_output", 0)
-                registrar_custo(url, key, esc["id"], "claude_personalizacao", tokens_totais, custo_p, execucao_id)
+            resumo_txt = esc.get("resumo_pesquisa")
+            gancho_txt = esc.get("gancho_personalizacao")
+            fontes_list = esc.get("fontes_pesquisa") or []
 
-            resumo_txt = pers.get("resumo_pesquisa")
-            gancho_txt = pers.get("gancho_personalizacao")
-            fontes_list = pers.get("fontes_pesquisa") or []
+            if not resumo_txt:
+                pers = gerar_pesquisa_personalizacao(esc)
+                custo_p = pers.get("custo_usd", 0.0)
+                if custo_p > 0 and not dry_run:
+                    tokens_totais = pers.get("tokens_input", 0) + pers.get("tokens_output", 0)
+                    registrar_custo(url, key, esc["id"], "claude_personalizacao", tokens_totais, custo_p, execucao_id)
+
+                resumo_txt = pers.get("resumo_pesquisa")
+                gancho_txt = pers.get("gancho_personalizacao")
+                fontes_list = pers.get("fontes_pesquisa") or []
 
             if not dry_run:
                 patch_payload = {

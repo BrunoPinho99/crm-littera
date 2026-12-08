@@ -30,6 +30,7 @@ interface SidebarProps {
   onCloseMobile: () => void;
   unreadInboxCount?: number;
   agentWorking?: boolean;
+  agentStatusLabel?: string;
   agentStatusTitle?: string;
 }
 
@@ -40,6 +41,7 @@ export default function Sidebar({
   onCloseMobile,
   unreadInboxCount = 0,
   agentWorking = false,
+  agentStatusLabel,
   agentStatusTitle = 'Ver horários do agente',
 }: SidebarProps) {
   const pathname = usePathname();
@@ -334,7 +336,7 @@ export default function Sidebar({
                     agentWorking ? 'text-[#10B981]' : 'text-zinc-500'
                   }`}
                 >
-                  {agentWorking ? 'Agente trabalhando' : 'Agente inativo'}
+                  {agentStatusLabel || (agentWorking ? 'Robô minerando' : 'Agente inativo')}
                 </span>
               </div>
             </div>
@@ -347,7 +349,7 @@ export default function Sidebar({
                   }`}
                 />
                 <span>
-                  Bruno Pinho · {agentWorking ? 'Agente trabalhando' : 'Agente inativo'}
+                  Bruno Pinho · {agentStatusLabel || (agentWorking ? 'Robô minerando' : 'Agente inativo')}
                 </span>
               </span>
             )}

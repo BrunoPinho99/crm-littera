@@ -213,6 +213,7 @@ function mapEscolaToSchool(
 export async function getPipelineSchoolsAction(): Promise<{
   schools: SchoolWithRelations[];
   cadences: PipelineCadenceOption[];
+  pendingStockCount: number;
   source: 'supabase';
 }> {
   await requireUser();
@@ -223,7 +224,7 @@ export async function getPipelineSchoolsAction(): Promise<{
     } = await supabase.auth.getUser();
 
     if (!user) {
-      return { schools: [], cadences: [], source: 'supabase' };
+      return { schools: [], cadences: [], pendingStockCount: 0, source: 'supabase' };
     }
 
     const [escolasReais, { data: sequencias }, { data: interacoes }] = await Promise.all([
@@ -255,11 +256,19 @@ export async function getPipelineSchoolsAction(): Promise<{
       name: s.nome as string,
     }));
 
+    const entreguesOuManuais = escolasReais.filter(
+      (e) => Boolean(e.entregue_em) || e.status_funil !== 'novo' || e.fonte === 'manual'
+    );
+    const pendingStockCount = escolasReais.filter(
+      (e) => !e.entregue_em && e.status_funil === 'novo' && e.status_qualificacao !== 'descartado'
+    ).length;
+
     return {
-      schools: escolasReais.map((e) =>
+      schools: entreguesOuManuais.map((e) =>
         mapEscolaToSchool(e, interacoesPorEscola.get(e.id) || [])
       ),
       cadences,
+      pendingStockCount,
       source: 'supabase',
     };
   } catch (err) {
@@ -267,6 +276,7 @@ export async function getPipelineSchoolsAction(): Promise<{
     return {
       schools: [],
       cadences: [],
+      pendingStockCount: 0,
       source: 'supabase',
     };
   }

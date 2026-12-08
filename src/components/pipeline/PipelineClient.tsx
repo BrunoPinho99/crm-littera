@@ -37,6 +37,7 @@ import {
 interface PipelineClientProps {
   initialSchools: SchoolWithRelations[];
   initialCadences?: PipelineCadenceOption[];
+  initialPendingStockCount?: number;
   initialSource: 'supabase' | 'mock';
 }
 
@@ -45,6 +46,7 @@ type ContactStatusFilter = 'ativas' | 'nao_contatadas' | 'ja_contatadas' | 'desc
 export default function PipelineClient({
   initialSchools,
   initialCadences = [],
+  initialPendingStockCount = 0,
   initialSource,
 }: PipelineClientProps) {
   const cadences = useMemo(
@@ -380,7 +382,7 @@ export default function PipelineClient({
                 Escolas &amp; Pipeline
               </h1>
               <span className="text-xs font-mono text-zinc-400">
-                {counts.active} ativas · {counts.alreadyContacted} já contatadas
+                {counts.active} entregues · {counts.alreadyContacted} já contatadas · {initialPendingStockCount} no estoque do agente
               </span>
             </div>
           </div>

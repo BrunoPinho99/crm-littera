@@ -28,6 +28,7 @@ interface DashboardViewProps {
 const EMPTY_DATA: DashboardRealData = {
   metrics: {
     totalEscolas: 0,
+    estoqueCenso: 0,
     prontasQualificadas: 0,
     contatadas: 0,
     respostasTotal: 0,
@@ -216,12 +217,12 @@ export default function DashboardView({
       {/* 4 CARTÕES DE MÉTRICAS REAIS */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="bg-[#141417] border border-white/8 rounded-2xl p-5">
-          <span className="text-xs text-[#9CA3AF]">Escolas reais na base</span>
+          <span className="text-xs text-[#9CA3AF]">Leads entregues</span>
           <div className="mt-2 text-[24px] font-bold font-mono text-[#FAFAFA] tracking-tight">
             {metrics.totalEscolas.toLocaleString('pt-BR')}
           </div>
           <div className="mt-2 text-[11px] text-[#71717A]">
-            {metrics.prontasQualificadas} qualificadas aguardando contato
+            {metrics.prontasQualificadas} prontas · {metrics.estoqueCenso} no estoque do agente
           </div>
         </div>
 

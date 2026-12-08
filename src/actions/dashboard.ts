@@ -37,6 +37,7 @@ export interface DashboardLeadRow {
 export interface DashboardRealData {
   metrics: {
     totalEscolas: number;
+    estoqueCenso: number;
     prontasQualificadas: number;
     contatadas: number;
     respostasTotal: number;
@@ -174,6 +175,7 @@ export async function getDashboardRealDataAction(): Promise<DashboardRealData> {
   const empty: DashboardRealData = {
     metrics: {
       totalEscolas: 0,
+      estoqueCenso: 0,
       prontasQualificadas: 0,
       contatadas: 0,
       respostasTotal: 0,
@@ -209,8 +211,9 @@ export async function getDashboardRealDataAction(): Promise<DashboardRealData> {
       supabaseAdmin
         .from('escolas')
         .select(
-          'id, nome, cidade, uf, telefone, email_geral, site, instagram_handle, instagram_url, score, status_qualificacao, status_funil, ultima_interacao, atualizado_em, criado_em'
+          'id, nome, cidade, uf, telefone, email_geral, site, instagram_handle, instagram_url, score, status_qualificacao, status_funil, fonte, entregue_em, ultima_interacao, atualizado_em, criado_em'
         )
+        .order('entregue_em', { ascending: false, nullsFirst: false })
         .order('ultima_interacao', { ascending: false, nullsFirst: false })
         .order('score', { ascending: false, nullsFirst: false })
         .limit(500),
@@ -256,17 +259,24 @@ export async function getDashboardRealDataAction(): Promise<DashboardRealData> {
       contatosPorEscola.set(c.escola_id as string, list);
     }
 
-    const totalEscolas = escolas.length;
-    const prontasQualificadas = escolas.filter(
-      (e) => e.status_qualificacao === 'qualificado' && e.status_funil === 'novo'
+    const escolasEntregues = escolas.filter(
+      (e) => Boolean(e.entregue_em) || e.status_funil !== 'novo' || e.fonte === 'manual'
+    );
+    const estoqueCenso = escolas.filter(
+      (e) => !e.entregue_em && e.status_funil === 'novo' && e.status_qualificacao !== 'descartado'
     ).length;
-    const contatadas = escolas.filter((e) =>
+
+    const totalEscolas = escolasEntregues.length;
+    const prontasQualificadas = escolasEntregues.filter(
+      (e) => e.status_funil === 'novo'
+    ).length;
+    const contatadas = escolasEntregues.filter((e) =>
       ['em_sequencia', 'contato_enviado', 'respondido', 'reuniao_agendada'].includes(
         e.status_funil as string
       )
     ).length;
-    const respondidas = escolas.filter((e) => e.status_funil === 'respondido').length;
-    const reunioesEscolas = escolas.filter((e) => e.status_funil === 'reuniao_agendada').length;
+    const respondidas = escolasEntregues.filter((e) => e.status_funil === 'respondido').length;
+    const reunioesEscolas = escolasEntregues.filter((e) => e.status_funil === 'reuniao_agendada').length;
     const reunioesAgendadas = Math.max(reunioesEscolas, reunioes.length);
     const oportunidadesAtivas = respondidas + reunioesAgendadas;
     const respostasTotal = Math.max(respostas.length, respondidas);
@@ -274,16 +284,18 @@ export async function getDashboardRealDataAction(): Promise<DashboardRealData> {
     const taxaRespNum = contatadas > 0 ? (respostasTotal / contatadas) * 100 : 0;
     const taxaConvNum = contatadas > 0 ? (reunioesAgendadas / contatadas) * 100 : 0;
 
-    const comEmail = escolas.filter((e) => {
+    const comEmail = escolasEntregues.filter((e) => {
       const cs = contatosPorEscola.get(e.id as string) || [];
       return Boolean(e.email_geral) || cs.some((c) => Boolean(c.email));
     }).length;
-    const comTelefone = escolas.filter((e) => {
+    const comTelefone = escolasEntregues.filter((e) => {
       const cs = contatosPorEscola.get(e.id as string) || [];
       return Boolean(e.telefone) || cs.some((c) => Boolean(c.telefone));
     }).length;
-    const comInstagram = escolas.filter((e) => Boolean(e.instagram_handle || e.instagram_url)).length;
-    const comSite = escolas.filter((e) => Boolean(e.site)).length;
+    const comInstagram = escolasEntregues.filter((e) =>
+      Boolean(e.instagram_handle || e.instagram_url)
+    ).length;
+    const comSite = escolasEntregues.filter((e) => Boolean(e.site)).length;
 
     const atividades: DashboardActivityItem[] = [];
 
@@ -343,8 +355,8 @@ export async function getDashboardRealDataAction(): Promise<DashboardRealData> {
       });
     }
 
-    // Ordena escolas dando prioridade para quem tem mais dados reais de prospecção (email/site/instagram/interacao)
-    const escolasOrdenadas = [...escolas].sort((a, b) => {
+    // Ordena escolas entregues dando prioridade para quem tem mais dados reais de prospecção
+    const escolasOrdenadas = [...escolasEntregues].sort((a, b) => {
       const scoreA =
         (a.ultima_interacao ? 1000 : 0) +
         (a.email_geral ? 200 : 0) +
@@ -405,6 +417,7 @@ export async function getDashboardRealDataAction(): Promise<DashboardRealData> {
     return {
       metrics: {
         totalEscolas,
+        estoqueCenso,
         prontasQualificadas,
         contatadas,
         respostasTotal,

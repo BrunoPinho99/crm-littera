@@ -99,7 +99,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const currentTitle = matchedRoute ? matchedRoute.title : 'Dashboard';
 
   const scheduleStatus = getStatusHorariosAgente(agora, roboRodando);
-  const agentWorking = scheduleStatus.trabalhandoAgora;
+  const minerandoAgora = scheduleStatus.roboRodandoAgora;
+  const enviosAtivosAgora = scheduleStatus.emHorarioComercial;
+  const statusPillLabel = minerandoAgora
+    ? 'Robô minerando'
+    : enviosAtivosAgora
+      ? 'Envios ativos · Robô inativo'
+      : 'Agente inativo';
 
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-[#09090B] text-[#FAFAFA]">
@@ -109,7 +115,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         isMobileOpen={isMobileOpen}
         onCloseMobile={() => setIsMobileOpen(false)}
         unreadInboxCount={unreadInboxCount}
-        agentWorking={agentWorking}
+        agentWorking={minerandoAgora}
+        agentStatusLabel={statusPillLabel}
         agentStatusTitle={scheduleStatus.resumoLabel}
       />
 
@@ -150,17 +157,17 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               href="/agente"
               title={`${scheduleStatus.resumoLabel} · ${scheduleStatus.proximoTurnoLabel}`}
               className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium whitespace-nowrap transition ${
-                agentWorking
+                minerandoAgora
                   ? 'bg-[#10B981]/10 hover:bg-[#10B981]/15 border-[#10B981]/30 text-[#10B981]'
                   : 'bg-[#111113] hover:bg-zinc-900 border-zinc-800/80 text-zinc-400 hover:text-zinc-200'
               }`}
             >
               <span
                 className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  agentWorking ? 'bg-[#10B981] animate-pulse' : 'bg-zinc-600'
+                  minerandoAgora ? 'bg-[#10B981] animate-pulse' : 'bg-zinc-600'
                 }`}
               />
-              <span>{agentWorking ? 'Agente trabalhando' : 'Agente inativo'}</span>
+              <span>{statusPillLabel}</span>
             </Link>
 
             <Link

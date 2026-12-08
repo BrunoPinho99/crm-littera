@@ -440,9 +440,17 @@ def main():
                 temp_dir = tempfile.TemporaryDirectory()
                 zip_path = Path(temp_dir.name) / f"censo_{ano}.zip"
                 logging.info(f"Baixando microdados do Censo {ano} de: {url}...")
-                req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'})
-                with urllib.request.urlopen(req, timeout=180) as r, open(zip_path, 'wb') as f:
-                    f.write(r.read())
+                with requests.get(
+                    url,
+                    headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
+                    stream=True,
+                    timeout=180,
+                ) as r:
+                    r.raise_for_status()
+                    with open(zip_path, 'wb') as f:
+                        for chunk in r.iter_content(chunk_size=1024 * 256):
+                            if chunk:
+                                f.write(chunk)
                 logging.info(f"Download concluído: {zip_path.stat().st_size / (1024*1024):.1f} MB.")
 
         if zip_path:
