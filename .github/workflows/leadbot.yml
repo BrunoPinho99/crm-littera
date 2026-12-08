@@ -60,6 +60,10 @@ jobs:
           HUNTER_API_KEY: ${{ secrets.HUNTER_API_KEY }}
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           META_DIARIA: ${{ vars.META_DIARIA || '20' }}
+          META_DIARIA_ESCOLAS: ${{ vars.META_DIARIA_ESCOLAS || '14' }}
+          META_DIARIA_CURSINHOS: ${{ vars.META_DIARIA_CURSINHOS || '6' }}
+          MAX_TENTATIVAS_DIA: ${{ vars.MAX_TENTATIVAS_DIA || '80' }}
+          SCORE_MINIMO_APROVACAO: ${{ vars.SCORE_MINIMO_APROVACAO || '65' }}
           MAX_CUSTO_DIARIO_USD: ${{ vars.MAX_CUSTO_DIARIO_USD || '5' }}
           LITTERA_CONTATO: ${{ vars.LITTERA_CONTATO || 'contato@littera.com.br' }}
         run: |

@@ -32,10 +32,10 @@ jobs:
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-          MIN_MATRICULAS_EM: '40'
+          MIN_MATRICULAS_EM: '80'
         run: |
           if [ -n "${{ inputs.ano }}" ]; then
-            python scripts/importar_censo.py --ano "${{ inputs.ano }}"
+            python scripts/importar_censo.py --ano "${{ inputs.ano }}" --apenas-qualificadas
           else
-            python scripts/importar_censo.py
+            python scripts/importar_censo.py --apenas-qualificadas
           fi

@@ -77,6 +77,9 @@ function formatRoleLabel(tipo: TipoContato | null, cargo: string | null): string
 }
 
 function inferSegment(escola: EscolaComContatos): SchoolSegment {
+  if (escola.tipo_icp === 'cursinho') {
+    return escola.oferece_ensino_medio ? 'ambos' : 'cursinho';
+  }
   const lower = escola.nome.toLowerCase();
   const isCursinho =
     lower.includes('cursinho') ||

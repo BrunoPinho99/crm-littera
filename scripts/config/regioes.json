@@ -1,19 +1,361 @@
 [
   {
+    "uf": "SP",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "São Paulo",
+      "Campinas",
+      "Guarulhos",
+      "São Bernardo do Campo",
+      "Santo André",
+      "Osasco",
+      "São José dos Campos",
+      "Ribeirão Preto",
+      "Sorocaba",
+      "Santos",
+      "Mauá",
+      "São José do Rio Preto",
+      "Mogi das Cruzes",
+      "Diadema",
+      "Jundiaí",
+      "Piracicaba",
+      "Carapicuíba",
+      "Bauru",
+      "Itaquaquecetuba",
+      "São Vicente",
+      "Franca",
+      "Praia Grande",
+      "Guarujá",
+      "Taubaté",
+      "Limeira",
+      "Suzano",
+      "Taboão da Serra",
+      "Sumaré",
+      "Barueri",
+      "Embu das Artes",
+      "Indaiatuba",
+      "Cotia",
+      "São Carlos",
+      "Americana",
+      "Araraquara",
+      "Jacareí",
+      "Presidente Prudente",
+      "Marília"
+    ]
+  },
+  {
+    "uf": "RJ",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Rio de Janeiro",
+      "São Gonçalo",
+      "Duque de Caxias",
+      "Nova Iguaçu",
+      "Niterói",
+      "Belford Roxo",
+      "Campos dos Goytacazes",
+      "São João de Meriti",
+      "Petrópolis",
+      "Volta Redonda",
+      "Macaé",
+      "Magé",
+      "Itaboraí",
+      "Cabo Frio",
+      "Angra dos Reis",
+      "Nova Friburgo"
+    ]
+  },
+  {
+    "uf": "MG",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Belo Horizonte",
+      "Uberlândia",
+      "Contagem",
+      "Juiz de Fora",
+      "Betim",
+      "Montes Claros",
+      "Ribeirão das Neves",
+      "Uberaba",
+      "Governador Valadares",
+      "Ipatinga",
+      "Sete Lagoas",
+      "Divinópolis",
+      "Santa Luzia",
+      "Ibirité",
+      "Poços de Caldas",
+      "Patos de Minas",
+      "Pouso Alegre"
+    ]
+  },
+  {
+    "uf": "BA",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Salvador",
+      "Feira de Santana",
+      "Vitória da Conquista",
+      "Camaçari",
+      "Juazeiro",
+      "Lauro de Freitas",
+      "Itabuna",
+      "Ilhéus",
+      "Porto Seguro",
+      "Barreiras",
+      "Jequié",
+      "Alagoinhas"
+    ]
+  },
+  {
+    "uf": "PR",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Curitiba",
+      "Londrina",
+      "Maringá",
+      "Ponta Grossa",
+      "Cascavel",
+      "São José dos Pinhais",
+      "Foz do Iguaçu",
+      "Colombo",
+      "Guarapuava",
+      "Paranaguá"
+    ]
+  },
+  {
+    "uf": "RS",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Porto Alegre",
+      "Caxias do Sul",
+      "Canoas",
+      "Pelotas",
+      "Santa Maria",
+      "Gravataí",
+      "Viamão",
+      "Novo Hamburgo",
+      "São Leopoldo",
+      "Rio Grande",
+      "Passo Fundo"
+    ]
+  },
+  {
+    "uf": "PE",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Recife",
+      "Jaboatão dos Guararapes",
+      "Olinda",
+      "Caruaru",
+      "Petrolina",
+      "Paulista",
+      "Cabo de Santo Agostinho",
+      "Camaragibe",
+      "Garanhuns"
+    ]
+  },
+  {
+    "uf": "CE",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Fortaleza",
+      "Caucaia",
+      "Juazeiro do Norte",
+      "Maracanaú",
+      "Sobral",
+      "Crato",
+      "Itapipoca",
+      "Maranguape"
+    ]
+  },
+  {
     "uf": "DF",
-    "municipios": []
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Brasília",
+      "Taguatinga",
+      "Ceilândia",
+      "Águas Claras"
+    ]
   },
   {
     "uf": "GO",
-    "municipios": [
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Goiânia",
+      "Aparecida de Goiânia",
+      "Anápolis",
+      "Rio Verde",
       "Luziânia",
-      "Valparaíso de Goiás",
-      "Novo Gama",
-      "Formosa",
       "Águas Lindas de Goiás",
-      "Cidade Ocidental",
-      "Planaltina",
-      "Santo Antônio do Descoberto"
+      "Valparaíso de Goiás",
+      "Trindade",
+      "Formosa"
+    ]
+  },
+  {
+    "uf": "SC",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Florianópolis",
+      "Joinville",
+      "Blumenau",
+      "São José",
+      "Itajaí",
+      "Chapecó",
+      "Palhoça",
+      "Criciúma",
+      "Jaraguá do Sul",
+      "Lages"
+    ]
+  },
+  {
+    "uf": "PA",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Belém",
+      "Ananindeua",
+      "Santarém",
+      "Marabá",
+      "Parauapebas",
+      "Castanhal"
+    ]
+  },
+  {
+    "uf": "MA",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "São Luís",
+      "Imperatriz",
+      "São José de Ribamar",
+      "Timon",
+      "Caxias"
+    ]
+  },
+  {
+    "uf": "AM",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Manaus",
+      "Parintins",
+      "Itacoatiara"
+    ]
+  },
+  {
+    "uf": "ES",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Vitória",
+      "Vila Velha",
+      "Serra",
+      "Cariacica",
+      "Cachoeiro de Itapemirim",
+      "Linhares",
+      "Colatina"
+    ]
+  },
+  {
+    "uf": "PB",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "João Pessoa",
+      "Campina Grande",
+      "Santa Rita",
+      "Patos"
+    ]
+  },
+  {
+    "uf": "RN",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Natal",
+      "Mossoró",
+      "Parnamirim",
+      "São Gonçalo do Amarante"
+    ]
+  },
+  {
+    "uf": "AL",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Maceió",
+      "Arapiraca"
+    ]
+  },
+  {
+    "uf": "MT",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Cuiabá",
+      "Várzea Grande",
+      "Rondonópolis",
+      "Sinop"
+    ]
+  },
+  {
+    "uf": "MS",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Campo Grande",
+      "Dourados",
+      "Três Lagoas",
+      "Corumbá"
+    ]
+  },
+  {
+    "uf": "PI",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Teresina",
+      "Parnaíba"
+    ]
+  },
+  {
+    "uf": "SE",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Aracaju",
+      "Nossa Senhora do Socorro",
+      "Lagarto"
+    ]
+  },
+  {
+    "uf": "RO",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Porto Velho",
+      "Ji-Paraná",
+      "Ariquemes"
+    ]
+  },
+  {
+    "uf": "TO",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Palmas",
+      "Araguaína"
+    ]
+  },
+  {
+    "uf": "AC",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Rio Branco"
+    ]
+  },
+  {
+    "uf": "AP",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Macapá",
+      "Santana"
+    ]
+  },
+  {
+    "uf": "RR",
+    "municipios": [],
+    "cidades_cursinhos": [
+      "Boa Vista"
     ]
   }
 ]

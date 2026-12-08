@@ -110,6 +110,16 @@ def upsert(tabela: str, linhas: List[Dict[str, Any]], on_conflict: str) -> Dict[
             for row in batch:
                 try:
                     single_resp = requests.post(endpoint, headers=headers, json=[row], timeout=15)
+                    if (
+                        single_resp.status_code == 409
+                        and "idx_escolas_cnpj" in (single_resp.text or "")
+                        and "cnpj" in row
+                    ):
+                        row_sem_cnpj = {k: v for k, v in row.items() if k != "cnpj"}
+                        logging.warning(
+                            f"Conflito em idx_escolas_cnpj para {row.get('nome')}; re-tentando sem campo cnpj..."
+                        )
+                        single_resp = requests.post(endpoint, headers=headers, json=[row_sem_cnpj], timeout=15)
                     if single_resp.status_code in (200, 201):
                         data = single_resp.json() if single_resp.text else []
                         is_update = False

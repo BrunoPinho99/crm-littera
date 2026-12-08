@@ -1,5 +1,8 @@
 {
   "ano_mais_recente": 2024,
+  "min_matriculas_em": 80,
+  "escopo_nacional": true,
+  "dependencias_alvo": [4],
   "urls": {
     "2024": "https://download.inep.gov.br/dados_abertos/microdados_censo_escolar_2024.zip",
     "2023": "https://download.inep.gov.br/dados_abertos/microdados_censo_escolar_2023.zip",

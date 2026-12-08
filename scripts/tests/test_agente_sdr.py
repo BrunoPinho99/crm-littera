@@ -9,6 +9,7 @@ Cobre:
 6. Resiliência a falhas: exceções não tratadas finalizam execução como 'erro' com stack trace.
 """
 
+import os
 import pytest
 from unittest.mock import patch, MagicMock
 from scripts.agente_sdr import (
@@ -76,6 +77,8 @@ def test_idempotencia_com_forcar(mock_supabase_credentials):
         {
             "id": f"esc-{i}",
             "nome": f"Escola Modelo {i}",
+            "tipo_icp": "escola_em",
+            "situacao_cadastral": "ATIVA",
             "score": 90 - i,
             "matriculas_em": 300,
             "site": f"https://escola{i}.com.br",
@@ -84,7 +87,8 @@ def test_idempotencia_com_forcar(mock_supabase_credentials):
         for i in range(20)
     ]
 
-    with patch("scripts.agente_sdr.criar_agente_execucao", return_value="exec-uuid-force"), \
+    with patch.dict(os.environ, {"GOOGLE_PLACES_API_KEY": ""}, clear=False), \
+         patch("scripts.agente_sdr.criar_agente_execucao", return_value="exec-uuid-force"), \
          patch("scripts.agente_sdr.consultar_lote_hoje", return_value=lote_fake), \
          patch("scripts.agente_sdr.contar_qualificadas_disponiveis", side_effect=[20, 20]), \
          patch("scripts.agente_sdr.obter_custo_acumulado", return_value=0.5), \
@@ -144,15 +148,20 @@ def test_entrega_parcial_base_esgotada(mock_supabase_credentials):
         {
             "id": f"esc-parcial-{i}",
             "nome": f"Colégio {i}",
+            "tipo_icp": "escola_em",
+            "situacao_cadastral": "ATIVA",
             "score": 85 - i,
             "matriculas_em": 150,
             "site": f"https://colegio{i}.com.br",
+            "whatsapp": f"556199999000{i}",
+            "gancho_personalizacao": f"Notamos o projeto de redação do Colégio {i}.",
             "contatos": []
         }
         for i in range(8)
     ]
 
-    with patch("scripts.agente_sdr.criar_agente_execucao", return_value="exec-parcial"), \
+    with patch.dict(os.environ, {"GOOGLE_PLACES_API_KEY": ""}, clear=False), \
+         patch("scripts.agente_sdr.criar_agente_execucao", return_value="exec-parcial"), \
          patch("scripts.agente_sdr.consultar_lote_hoje", return_value=None), \
          patch("scripts.agente_sdr.contar_qualificadas_disponiveis", return_value=8), \
          patch("scripts.agente_sdr.contar_potencial_restante", return_value={"bruto": 0, "enriquecido_sem_site": 0, "qualificadas_nao_entregues": 8}), \

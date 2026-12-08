@@ -13,6 +13,7 @@ import logging
 import argparse
 import tempfile
 import zipfile
+import subprocess
 import unicodedata
 import urllib.request
 from datetime import datetime, timezone
@@ -211,7 +212,9 @@ def processar_csv_censo(
     regioes_config: List[Dict[str, Any]],
     min_matriculas_em: int,
     escolas_legado: Optional[Dict[str, str]] = None,
-    dry_run: bool = False
+    dry_run: bool = False,
+    apenas_qualificadas: bool = False,
+    limite: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Lê o CSV em streaming com separador ';' e aplica todos os filtros do ICP."""
     if escolas_legado is None:
@@ -242,6 +245,7 @@ def processar_csv_censo(
     total_lido = 0
     filtrados_regiao = 0
     por_municipio = {}
+    por_uf = {}
     escolas_para_salvar = []
     acima_porte_count = 0
     abaixo_porte_count = 0
@@ -286,6 +290,8 @@ def processar_csv_censo(
         filtrados_regiao += 1
         mun_key = f"{municipio}/{uf}"
         por_municipio[mun_key] = por_municipio.get(mun_key, 0) + 1
+        uf_key = uf.upper().strip()
+        por_uf[uf_key] = por_uf.get(uf_key, 0) + 1
 
         # Extração de campos
         co_entidade = parts[col_map['CO_ENTIDADE']]
@@ -353,6 +359,7 @@ def processar_csv_censo(
             "matriculas_em": mat_med,
             "matriculas_total": mat_total,
             "oferece_ensino_medio": True,
+            "tipo_icp": "escola_em",
             "cnpj": cnpj_valido,
             "score_detalhes": score_detalhes,
             "status_qualificacao": status_qualificacao,
@@ -364,7 +371,15 @@ def processar_csv_censo(
         if chave_dedup in escolas_legado:
             escola_data["id"] = escolas_legado[chave_dedup]
 
+        if apenas_qualificadas and mat_med < min_matriculas_em:
+            continue
+
         escolas_para_salvar.append(escola_data)
+
+    # Ordena do maior para o menor número de matrículas no Ensino Médio
+    escolas_para_salvar.sort(key=lambda item: -(item.get("matriculas_em") or 0))
+    if limite and limite > 0:
+        escolas_para_salvar = escolas_para_salvar[:limite]
 
     stats = {"inseridos": 0, "atualizados": 0, "falhas": 0}
     if not dry_run and escolas_para_salvar:
@@ -380,9 +395,11 @@ def processar_csv_censo(
         "total_lido": total_lido,
         "filtrados_regiao": filtrados_regiao,
         "por_municipio": por_municipio,
+        "por_uf": por_uf,
         "acima_porte": acima_porte_count,
         "abaixo_porte": abaixo_porte_count,
         "dias_leads": dias_leads,
+        "processadas_ordenacao": len(escolas_para_salvar),
         "stats": stats,
     }
 
@@ -391,13 +408,20 @@ def main():
     parser.add_argument("--ano", type=int, help="Ano do Censo Escolar a importar (ex: 2024)")
     parser.add_argument("--arquivo", type=str, help="Caminho para arquivo .zip ou .csv local")
     parser.add_argument("--dry-run", action="store_true", help="Executa o processamento sem gravar no Supabase")
+    parser.add_argument(
+        "--apenas-qualificadas",
+        action="store_true",
+        help="Importa apenas escolas com matrículas EM >= mínimo (ignora descartadas abaixo do porte)",
+    )
+    parser.add_argument("--limite", type=int, help="Limita gravação às N maiores escolas por matrículas EM")
     args = parser.parse_args()
 
     iniciado_em = datetime.now(timezone.utc).isoformat()
     censo_config, regioes_config = carregar_configuracoes()
 
     ano = args.ano or censo_config.get("ano_mais_recente", 2024)
-    min_matriculas = int(os.getenv("MIN_MATRICULAS_EM", "40"))
+    default_min = int(censo_config.get("min_matriculas_em", 80))
+    min_matriculas = int(os.getenv("MIN_MATRICULAS_EM", str(default_min)))
 
     logging.info(f"=== INICIANDO IMPORTADOR DO CENSO ESCOLAR {ano} ===")
     logging.info(f"Regiões configuradas: {[r['uf'] for r in regioes_config]}")
@@ -422,7 +446,14 @@ def main():
                 logging.info(f"Processando arquivo CSV direto: {source_path}")
                 with open(source_path, 'r', encoding='latin-1', errors='ignore') as f:
                     res = processar_csv_censo(
-                        f, ano, regioes_config, min_matriculas, escolas_legado, dry_run=args.dry_run
+                        f,
+                        ano,
+                        regioes_config,
+                        min_matriculas,
+                        escolas_legado,
+                        dry_run=args.dry_run,
+                        apenas_qualificadas=args.apenas_qualificadas,
+                        limite=args.limite,
                     )
             else:
                 zip_path = source_path
@@ -440,17 +471,24 @@ def main():
                 temp_dir = tempfile.TemporaryDirectory()
                 zip_path = Path(temp_dir.name) / f"censo_{ano}.zip"
                 logging.info(f"Baixando microdados do Censo {ano} de: {url}...")
-                with requests.get(
-                    url,
-                    headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
-                    stream=True,
-                    timeout=180,
-                ) as r:
-                    r.raise_for_status()
-                    with open(zip_path, 'wb') as f:
-                        for chunk in r.iter_content(chunk_size=1024 * 256):
-                            if chunk:
-                                f.write(chunk)
+                try:
+                    with requests.get(
+                        url,
+                        headers={'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'},
+                        stream=True,
+                        timeout=180,
+                    ) as r:
+                        r.raise_for_status()
+                        with open(zip_path, 'wb') as f:
+                            for chunk in r.iter_content(chunk_size=1024 * 256):
+                                if chunk:
+                                    f.write(chunk)
+                except requests.exceptions.SSLError as ssl_ex:
+                    logging.warning(f"Erro TLS no requests ({ssl_ex}); tentando download via curl nativo...")
+                    subprocess.run(
+                        ["curl", "-fsSL", "-A", "Mozilla/5.0", "-o", str(zip_path), url],
+                        check=True,
+                    )
                 logging.info(f"Download concluído: {zip_path.stat().st_size / (1024*1024):.1f} MB.")
 
         if zip_path:
@@ -467,7 +505,14 @@ def main():
                 logging.info(f"Lendo CSV interno: {csv_internal_name}...")
                 with zf.open(csv_internal_name) as csv_file:
                     res = processar_csv_censo(
-                        csv_file, ano, regioes_config, min_matriculas, escolas_legado, dry_run=args.dry_run
+                        csv_file,
+                        ano,
+                        regioes_config,
+                        min_matriculas,
+                        escolas_legado,
+                        dry_run=args.dry_run,
+                        apenas_qualificadas=args.apenas_qualificadas,
+                        limite=args.limite,
                     )
 
         # 2. Exibição e gravação do relatório
@@ -478,8 +523,12 @@ def main():
         print(f"Total de escolas privadas ativas com EM na região alvo: {res['filtrados_regiao']}")
         print(f" - Qualificadas (>= {min_matriculas} matrículas EM): {res['acima_porte']}")
         print(f" - Descartadas (< {min_matriculas} matrículas EM): {res['abaixo_porte']}")
-        print("\nDistribuição por Município (Privadas com Ensino Médio):")
-        for mun, qtd in sorted(res['por_municipio'].items(), key=lambda x: -x[1]):
+        if res.get("por_uf"):
+            print("\nDistribuição por UF (Privadas com Ensino Médio):")
+            for uf_k, qtd in sorted(res["por_uf"].items(), key=lambda x: -x[1]):
+                print(f"  • {uf_k}: {qtd} escolas")
+        print("\nTop 20 Municípios (Privadas com Ensino Médio):")
+        for mun, qtd in sorted(res['por_municipio'].items(), key=lambda x: -x[1])[:20]:
             print(f"  • {mun}: {qtd} escolas")
 
         print("\nCapacidade da Base de Prospecção:")

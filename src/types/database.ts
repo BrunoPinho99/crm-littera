@@ -80,6 +80,7 @@ export interface Escola {
   matriculas_em: number | null;
   matriculas_total: number | null;
   oferece_ensino_medio: boolean | null;
+  tipo_icp?: 'escola_em' | 'cursinho' | null;
   porte_receita: string | null;
   capital_social: number | null;
   situacao_cadastral: string | null;
