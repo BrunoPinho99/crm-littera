@@ -4,7 +4,13 @@ import PipelineClient from '@/components/pipeline/PipelineClient';
 export const dynamic = 'force-dynamic';
 
 export default async function PipelinePage() {
-  const { schools, source } = await getPipelineSchoolsAction();
+  const { schools, cadences, source } = await getPipelineSchoolsAction();
 
-  return <PipelineClient initialSchools={schools} initialSource={source} />;
+  return (
+    <PipelineClient
+      initialSchools={schools}
+      initialCadences={cadences}
+      initialSource={source}
+    />
+  );
 }

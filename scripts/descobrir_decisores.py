@@ -26,8 +26,9 @@ sys.path.insert(0, str(ROOT_DIR))
 
 from scripts.lib.supabase_client import get_supabase_credentials
 from scripts.lib.google_places import buscar_escola_places, extrair_dominio
-from scripts.lib.site_crawler import crawl_escola_site, extrair_handle_instagram
+from scripts.lib.site_crawler import crawl_escola_site, extrair_handle_instagram, eh_url_rede_social
 from scripts.lib.extrator_claude import extrair_decisores_com_claude
+from scripts.lib.personalizador import gerar_pesquisa_personalizacao
 from scripts.lib.hunter import hunter_domain_search, hunter_email_finder, DEFAULT_PRICE_HUNTER_CREDIT
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -205,7 +206,7 @@ def processar_decisores_escolas(
     status_filter = "site_verificado_em=is.null" if not reprocessar else "site_verificado_em=not.is.null"
     query_url = (
         f"{url}/rest/v1/escolas"
-        f"?status_qualificacao=eq.enriquecido&{status_filter}"
+        f"?status_qualificacao=in.(enriquecido,qualificado)&{status_filter}"
         f"&order=matriculas_em.desc.nullslast"
         f"&limit={limite}"
     )
@@ -247,7 +248,7 @@ def processar_decisores_escolas(
 
         # 1. Google Places (se ainda não tiver site ou place_id)
         if not site_atual or not esc.get("google_place_id"):
-            place = buscar_escola_places(nome_escola, cidade, uf, bairro)
+            place = buscar_escola_places(nome_escola, cidade, uf, bairro, telefone=esc.get("telefone"))
             if place:
                 custo_places = 0.032  # Preço base Text Search
                 custo_escola_usd += custo_places
@@ -255,9 +256,16 @@ def processar_decisores_escolas(
                     registrar_custo(url, key, esc["id"], "google_places", 1, custo_places, execucao_id)
 
                 if place.get("site") and not site_atual:
-                    site_atual = place["site"]
-                    patch_escola["site"] = site_atual
-                if place.get("dominio") and not dominio_atual:
+                    candidate_site = place["site"]
+                    ig_handle = extrair_handle_instagram(candidate_site)
+                    if ig_handle and not esc.get("instagram_url"):
+                        patch_escola["instagram_url"] = f"https://instagram.com/{ig_handle}"
+                        patch_escola["instagram_handle"] = ig_handle
+                        logging.info(f"  -> Google Places retornou Instagram oficial: @{ig_handle}")
+                    if not eh_url_rede_social(candidate_site):
+                        site_atual = candidate_site
+                        patch_escola["site"] = site_atual
+                if place.get("dominio") and not dominio_atual and site_atual:
                     dominio_atual = place["dominio"]
                     patch_escola["dominio"] = dominio_atual
                 if place.get("google_place_id"):
@@ -275,23 +283,62 @@ def processar_decisores_escolas(
 
         # 2. Crawler do Site
         paginas: List[Dict[str, Any]] = []
+        if site_atual and eh_url_rede_social(site_atual):
+            ig_h = extrair_handle_instagram(site_atual)
+            if ig_h and not esc.get("instagram_url"):
+                patch_escola["instagram_url"] = f"https://instagram.com/{ig_h}"
+                patch_escola["instagram_handle"] = ig_h
+            site_atual = None
+
         if site_atual:
             paginas = crawl_escola_site(site_atual, max_paginas=8)
             resumo["paginas_rastreadas"] += len(paginas)
 
-            # Extrai perfil oficial do Instagram encontrado nas páginas rastreadas
-            if not esc.get("instagram_url"):
-                for pag in paginas:
-                    ig_links = pag.get("instagram_links") or []
-                    for ig_link in ig_links:
+            # Extrai Instagram, WhatsApp e e-mails diretos coletados pelo crawler
+            emails_crawler: List[str] = []
+            whatsapps_crawler: List[str] = []
+            for pag in paginas:
+                if not esc.get("instagram_url") and not patch_escola.get("instagram_url"):
+                    for ig_link in pag.get("instagram_links") or []:
                         handle = extrair_handle_instagram(ig_link)
                         if handle:
                             patch_escola["instagram_url"] = f"https://instagram.com/{handle}"
                             patch_escola["instagram_handle"] = handle
                             logging.info(f"  -> Instagram encontrado: @{handle}")
                             break
-                    if patch_escola.get("instagram_url"):
-                        break
+                for em in pag.get("emails") or []:
+                    if em not in emails_crawler:
+                        emails_crawler.append(em)
+                for wa in pag.get("whatsapp_links") or []:
+                    if wa not in whatsapps_crawler:
+                        whatsapps_crawler.append(wa)
+
+            if whatsapps_crawler:
+                sd = patch_escola.get("score_detalhes") or dict(esc.get("score_detalhes") or {})
+                sd["whatsapp_links"] = whatsapps_crawler
+                patch_escola["score_detalhes"] = sd
+                if not esc.get("telefone") and not patch_escola.get("telefone"):
+                    patch_escola["telefone"] = whatsapps_crawler[0]
+
+            if emails_crawler and not esc.get("email_geral") and not patch_escola.get("email_geral"):
+                preferidos = [
+                    e for e in emails_crawler
+                    if any(k in e for k in ("contato@", "secretaria@", "diretoria@", "coordenacao@", "atendimento@", "ensino@"))
+                ]
+                patch_escola["email_geral"] = preferidos[0] if preferidos else emails_crawler[0]
+                patch_escola["email_geral_status"] = "nao_verificado"
+                logging.info(f"  -> E-mail capturado no site: {patch_escola['email_geral']}")
+
+            # Pesquisa e gancho de personalização com LLM (Claude ou Gemini)
+            if not esc.get("resumo_pesquisa"):
+                pers = gerar_pesquisa_personalizacao(esc, paginas=paginas)
+                if pers.get("resumo_pesquisa"):
+                    patch_escola["resumo_pesquisa"] = pers["resumo_pesquisa"]
+                if pers.get("gancho_personalizacao"):
+                    patch_escola["gancho_personalizacao"] = pers["gancho_personalizacao"]
+                if pers.get("fontes_pesquisa"):
+                    patch_escola["fontes_pesquisa"] = pers["fontes_pesquisa"]
+                custo_escola_usd += pers.get("custo_usd", 0.0)
 
         novos_contatos: List[Dict[str, Any]] = []
 

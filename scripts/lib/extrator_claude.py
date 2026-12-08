@@ -16,6 +16,8 @@ import unicodedata
 from typing import List, Dict, Any, Optional, Tuple
 import anthropic
 
+from scripts.lib.gemini_llm import chamar_gemini_json, gemini_disponivel
+
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
 # Tabela de preços padrão (USD por Milhão de Tokens)
@@ -120,6 +122,26 @@ Sua regra absoluta: extraia apenas o que estiver explicitamente escrito no texto
 - Se não houver pessoas ou e-mails no texto, devolva listas vazias.
 - Não invente cargos. O campo 'cargo_como_escrito' deve refletir a nomenclatura exata da página.
 - Preste atenção especial a: Diretor(a), Vice-Diretor(a), Coordenador(a) do Ensino Médio e Mantenedores."""
+
+FORMATO_JSON_EXTRACAO = """{
+  "pessoas": [
+    {
+      "nome": "Nome completo exatamente como escrito",
+      "cargo_como_escrito": "Cargo exatamente como escrito",
+      "tipo": "mantenedor | diretor_geral | diretor_pedagogico | coordenador_em | secretaria | outro",
+      "email": "email explicitamente vinculado à pessoa ou null",
+      "telefone": "telefone direto ou null",
+      "url_fonte": "URL exata da página",
+      "trecho_literal": "cópia literal (até 300 caracteres) comprovando pessoa e cargo"
+    }
+  ],
+  "emails_institucionais": [
+    {"email": "endereço", "funcao_indicada": "direcao | coordenacao | secretaria | comercial | geral", "url_fonte": "URL"}
+  ],
+  "oferece_ensino_medio_no_site": true | false | null,
+  "trecho_ensino_medio": "trecho literal citando o Ensino Médio ou null"
+}"""
+
 
 def normalizar_texto_ascii(texto: Any) -> str:
     """Remove acentuação e converte para minúsculas."""
@@ -242,11 +264,9 @@ def extrair_decisores_com_claude(
     # Padrão: claude-3-5-haiku-latest (ou claude-3-5-sonnet-latest se configurado)
     model_name = modelo or os.getenv("ANTHROPIC_MODEL", "claude-3-5-haiku-latest")
 
-    if not key:
-        logging.warning("ANTHROPIC_API_KEY não configurada. Extração via Claude ignorada.")
+    if not key and not gemini_disponivel():
+        logging.warning("Nenhuma chave de LLM (ANTHROPIC_API_KEY/GEMINI_API_KEY) configurada. Extração ignorada.")
         return {"pessoas": [], "emails_institucionais": []}, {"input_tokens": 0, "output_tokens": 0, "custo_usd": 0.0}
-
-    client = anthropic.Anthropic(api_key=key)
 
     # Constrói o texto de entrada agregando as páginas
     conteudo_paginas = []
@@ -268,6 +288,25 @@ def extrair_decisores_com_claude(
         + "\n\nExtraia todas as pessoas da liderança (direção, coordenação de ensino médio, mantenedores, secretaria) "
         "com seus respectivos trechos literais de comprovação utilizando a ferramenta extrair_decisores_escola."
     )
+
+    # Provedor alternativo: Gemini (quando não há chave Anthropic)
+    if not key:
+        dados, meta_custo = chamar_gemini_json(
+            system_prompt=SYSTEM_PROMPT,
+            user_prompt=user_prompt,
+            formato_json=FORMATO_JSON_EXTRACAO,
+            max_tokens=2048,
+            temperature=0.0,
+        )
+        raw_output = {
+            "pessoas": dados.get("pessoas") or [],
+            "emails_institucionais": dados.get("emails_institucionais") or [],
+            "oferece_ensino_medio_no_site": dados.get("oferece_ensino_medio_no_site"),
+            "trecho_ensino_medio": dados.get("trecho_ensino_medio"),
+        }
+        return validar_extracao(raw_output, paginas), meta_custo
+
+    client = anthropic.Anthropic(api_key=key)
 
     try:
         response = client.messages.create(

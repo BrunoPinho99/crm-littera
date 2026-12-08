@@ -15,6 +15,8 @@ from typing import List, Dict, Any, Optional, Tuple
 
 import anthropic
 
+from scripts.lib.gemini_llm import chamar_gemini_json, gemini_disponivel
+
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 
 from scripts.lib.site_crawler import crawl_escola_site, ler_cache
@@ -121,12 +123,11 @@ def gerar_pesquisa_personalizacao(
         return resultado_padrao
 
     key = api_key or os.getenv("ANTHROPIC_API_KEY")
-    if not key:
-        logging.warning("ANTHROPIC_API_KEY não configurada. Não é possível gerar personalização com Claude.")
+    if not key and not gemini_disponivel():
+        logging.warning("Nenhuma chave de LLM (ANTHROPIC_API_KEY/GEMINI_API_KEY) configurada. Personalização ignorada.")
         return resultado_padrao
 
     model_name = modelo or os.getenv("ANTHROPIC_MODEL", "claude-3-5-haiku-latest")
-    client = anthropic.Anthropic(api_key=key)
 
     # Constrói o contexto da escola para o prompt
     nome = escola.get("nome", "Escola")
@@ -172,29 +173,53 @@ def gerar_pesquisa_personalizacao(
     )
 
     try:
-        response = client.messages.create(
-            model=model_name,
-            max_tokens=600,
-            temperature=0.1,
-            system=system_prompt,
-            tools=[SCHEMA_PERSONALIZACAO],
-            tool_choice={"type": "tool", "name": "gerar_personalizacao_escola"},
-            messages=[{"role": "user", "content": user_prompt}]
-        )
+        if key:
+            client = anthropic.Anthropic(api_key=key)
+            response = client.messages.create(
+                model=model_name,
+                max_tokens=600,
+                temperature=0.1,
+                system=system_prompt,
+                tools=[SCHEMA_PERSONALIZACAO],
+                tool_choice={"type": "tool", "name": "gerar_personalizacao_escola"},
+                messages=[{"role": "user", "content": user_prompt}]
+            )
 
-        in_tokens = response.usage.input_tokens
-        out_tokens = response.usage.output_tokens
-        custo_usd = (in_tokens / 1_000_000.0) * DEFAULT_PRICE_INPUT_PER_M + (out_tokens / 1_000_000.0) * DEFAULT_PRICE_OUTPUT_PER_M
+            in_tokens = response.usage.input_tokens
+            out_tokens = response.usage.output_tokens
+            custo_usd = (in_tokens / 1_000_000.0) * DEFAULT_PRICE_INPUT_PER_M + (out_tokens / 1_000_000.0) * DEFAULT_PRICE_OUTPUT_PER_M
 
-        tool_call = next((b for b in response.content if b.type == "tool_use"), None)
-        if not tool_call or not isinstance(tool_call.input, dict):
-            logging.warning(f"Claude não retornou chamada de ferramenta para escola {nome}")
-            resultado_padrao["custo_usd"] = custo_usd
-            resultado_padrao["tokens_input"] = in_tokens
-            resultado_padrao["tokens_output"] = out_tokens
-            return resultado_padrao
+            tool_call = next((b for b in response.content if b.type == "tool_use"), None)
+            if not tool_call or not isinstance(tool_call.input, dict):
+                logging.warning(f"Claude não retornou chamada de ferramenta para escola {nome}")
+                resultado_padrao["custo_usd"] = custo_usd
+                resultado_padrao["tokens_input"] = in_tokens
+                resultado_padrao["tokens_output"] = out_tokens
+                return resultado_padrao
 
-        dados = tool_call.input
+            dados = tool_call.input
+        else:
+            dados, meta_g = chamar_gemini_json(
+                system_prompt=system_prompt.replace(
+                    "5. Chame a ferramenta gerar_personalizacao_escola com os dados extraídos.",
+                    "5. Retorne os dados extraídos no formato JSON solicitado.",
+                ),
+                user_prompt=user_prompt,
+                formato_json=(
+                    '{"resumo_pesquisa": "string ou null", "gancho_personalizacao": "string ou null", '
+                    '"fato_literal_citado": "string ou null", "url_fonte": "string ou null"}'
+                ),
+                max_tokens=600,
+                temperature=0.1,
+            )
+            in_tokens = meta_g.get("input_tokens", 0)
+            out_tokens = meta_g.get("output_tokens", 0)
+            custo_usd = meta_g.get("custo_usd", 0.0)
+            if not dados:
+                resultado_padrao["custo_usd"] = custo_usd
+                resultado_padrao["tokens_input"] = in_tokens
+                resultado_padrao["tokens_output"] = out_tokens
+                return resultado_padrao
         resumo = dados.get("resumo_pesquisa")
         gancho = dados.get("gancho_personalizacao")
         fato_literal = dados.get("fato_literal_citado")

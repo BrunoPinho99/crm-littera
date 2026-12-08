@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { Menu, Search, Sparkles } from 'lucide-react';
+import { getUnreadInboxCountAction } from '@/actions/dashboard';
 import Sidebar from './Sidebar';
 
 const SIDEBAR_STORAGE_KEY = 'bdr-flow-sidebar-collapsed';
@@ -24,6 +25,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [isMobileOpen, setIsMobileOpen] = useState(false);
+  const [unreadInboxCount, setUnreadInboxCount] = useState(0);
 
   const isStandalone = STANDALONE_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
@@ -40,7 +42,13 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignora indisponibilidade de storage
     }
-  }, []);
+
+    if (!isStandalone) {
+      getUnreadInboxCountAction()
+        .then((count) => setUnreadInboxCount(count))
+        .catch(() => {});
+    }
+  }, [isStandalone]);
 
   const toggleCollapse = useCallback(() => {
     setIsCollapsed((prev) => {
@@ -88,7 +96,7 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         onToggleCollapse={toggleCollapse}
         isMobileOpen={isMobileOpen}
         onCloseMobile={() => setIsMobileOpen(false)}
-        unreadInboxCount={3}
+        unreadInboxCount={unreadInboxCount}
       />
 
       <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden bg-[#09090B]">

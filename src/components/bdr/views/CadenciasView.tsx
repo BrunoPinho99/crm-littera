@@ -2,7 +2,6 @@
 
 import React, { useState } from 'react';
 import {
-  Workflow,
   Plus,
   ArrowRight,
   Mail,
@@ -17,57 +16,24 @@ import AutomationFlowBuilder from './AutomationFlowBuilder';
 
 interface CadenciasViewProps {
   onOpenNovaCadenciaModal: () => void;
+  initialCadencias?: BDRCadencia[];
 }
 
 export default function CadenciasView({
   onOpenNovaCadenciaModal,
+  initialCadencias = [],
 }: CadenciasViewProps) {
-  const [isEditing, setIsEditing] = useState(false);
-  const [selectedCadenciaNome, setSelectedCadenciaNome] = useState('Cadência outbound · Mid-market');
-  const [toast, setToast] = useState<string | null>(null);
-
-  const cadencias: BDRCadencia[] = [
-    {
-      id: '1',
-      nome: 'Outbound Mid-market',
-      status: 'Ativa',
-      leadsAtivos: 248,
-      taxaResposta: '18,6%',
-      reunioes: '21 reuniões',
-    },
-    {
-      id: '2',
-      nome: 'Fintech Founders',
-      status: 'Ativa',
-      leadsAtivos: 164,
-      taxaResposta: '22,1%',
-      reunioes: '14 reuniões',
-    },
-    {
-      id: '3',
-      nome: 'Reativação Q2',
-      status: 'Pausada',
-      leadsAtivos: 128,
-      taxaResposta: '9,4%',
-      reunioes: '5 reuniões',
-    },
-    {
-      id: '4',
-      nome: 'Evento RD Summit',
-      status: 'Rascunho',
-      leadsAtivos: 72,
-      taxaResposta: '—',
-      reunioes: '—',
-    },
-  ];
-
-  const handlePublish = () => {
-    setToast('Alterações publicadas com sucesso na cadência!');
-    setTimeout(() => {
-      setToast(null);
-      setIsEditing(false);
-    }, 1800);
+  const cadencias: BDRCadencia[] = initialCadencias;
+  const principalCadencia = cadencias[0] || {
+    id: 'padrao',
+    nome: 'Sequência Padrão Littera',
+    status: 'Ativa' as const,
+    leadsAtivos: 0,
+    taxaResposta: '—',
+    reunioes: '0 reuniões',
   };
+  const [isEditing, setIsEditing] = useState(false);
+  const [selectedCadenciaNome, setSelectedCadenciaNome] = useState(principalCadencia.nome);
 
   const renderStatusBadge = (status: BDRCadencia['status']) => {
     switch (status) {
@@ -125,7 +91,7 @@ export default function CadenciasView({
           <button
             type="button"
             onClick={() => {
-              setSelectedCadenciaNome('Cadência outbound · Mid-market');
+              setSelectedCadenciaNome(principalCadencia.nome);
               setIsEditing(true);
             }}
             className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#1A1A1E] hover:bg-white/10 text-[#FAFAFA] text-xs font-semibold border border-white/12 shadow-xs transition cursor-pointer active:scale-95"
@@ -151,15 +117,15 @@ export default function CadenciasView({
           <div>
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-[#FAFAFA]">
-                Cadência outbound · Mid-market
+                {principalCadencia.nome}
               </h2>
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-medium bg-[#10B981]/10 text-[#10B981] border border-[#10B981]/20">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#10B981] animate-pulse" />
-                Rodando
+                {principalCadencia.status}
               </span>
             </div>
             <p className="text-xs text-[#9CA3AF] mt-0.5">
-              Ativa em 248 leads · 18,6% de resposta
+              Ativa em {principalCadencia.leadsAtivos} escolas · {principalCadencia.taxaResposta} de resposta
             </p>
           </div>
 
@@ -188,7 +154,7 @@ export default function CadenciasView({
               </div>
               <div>
                 <span className="text-xs font-semibold text-[#FAFAFA] block">Lead adicionado</span>
-                <span className="text-[11px] text-[#9CA3AF] block mt-0.5">Lista: Mid-market BR</span>
+                <span className="text-[11px] text-[#9CA3AF] block mt-0.5">Escolas qualificadas (DF/GO)</span>
               </div>
             </div>
 
@@ -210,7 +176,7 @@ export default function CadenciasView({
               </div>
               <div>
                 <span className="text-xs font-semibold text-[#FAFAFA] block">E-mail inicial</span>
-                <span className="text-[11px] text-[#9CA3AF] block mt-0.5">Personalizado por IA</span>
+                <span className="text-[11px] text-[#9CA3AF] block mt-0.5">Com gancho real do site</span>
               </div>
             </div>
 

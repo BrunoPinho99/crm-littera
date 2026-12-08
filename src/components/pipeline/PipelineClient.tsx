@@ -20,8 +20,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { SchoolSegment, SchoolStatus, SchoolWithRelations } from '@/types/prospeccao';
-import { AVAILABLE_CADENCES } from '@/lib/mock-schools';
-import { updatePipelineSchoolStageAction } from '@/actions/pipeline';
+import { PipelineCadenceOption, updatePipelineSchoolStageAction } from '@/actions/pipeline';
 import PipelineKanban from './PipelineKanban';
 import PipelineList from './PipelineList';
 import {
@@ -34,6 +33,7 @@ import {
 
 interface PipelineClientProps {
   initialSchools: SchoolWithRelations[];
+  initialCadences?: PipelineCadenceOption[];
   initialSource: 'supabase' | 'mock';
 }
 
@@ -41,8 +41,16 @@ type ContactStatusFilter = 'ativas' | 'nao_contatadas' | 'ja_contatadas' | 'desc
 
 export default function PipelineClient({
   initialSchools,
+  initialCadences = [],
   initialSource,
 }: PipelineClientProps) {
+  const cadences = useMemo(
+    () =>
+      initialCadences.length > 0
+        ? initialCadences
+        : [{ id: 'padrao', name: 'Sequência Padrão Littera' }],
+    [initialCadences]
+  );
   const [schools, setSchools] = useState<SchoolWithRelations[]>(initialSchools);
   const [viewMode, setViewMode] = useState<'kanban' | 'list'>('kanban');
   const [searchQuery, setSearchQuery] = useState('');
@@ -50,9 +58,7 @@ export default function PipelineClient({
   const [contactFilter, setContactFilter] = useState<ContactStatusFilter>('ativas');
   const [highFitOnly, setHighFitOnly] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [selectedCadenceId, setSelectedCadenceId] = useState<string>(
-    AVAILABLE_CADENCES[0].id
-  );
+  const [selectedCadenceId, setSelectedCadenceId] = useState<string>(cadences[0].id);
   const [activeSchoolId, setActiveSchoolId] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -139,8 +145,7 @@ export default function PipelineClient({
 
   const handleStartProspectingForIds = async (ids: string[]) => {
     if (ids.length === 0) return;
-    const cadence =
-      AVAILABLE_CADENCES.find((c) => c.id === selectedCadenceId) || AVAILABLE_CADENCES[0];
+    const cadence = cadences.find((c) => c.id === selectedCadenceId) || cadences[0];
     const nowIso = new Date().toISOString();
 
     setSchools((prev) =>
@@ -158,9 +163,9 @@ export default function PipelineClient({
                 direction: 'outbound' as const,
                 sender_type: 'agent' as const,
                 subject: primary.email
-                  ? `Correção de redações ENEM com IA na ${school.name}`
+                  ? `Correção de redações ENEM na ${school.name}`
                   : null,
-                body: `Disparo inicial da ${cadence.name} enviado para ${primary.full_name}.`,
+                body: `Escola inscrita na cadência "${cadence.name}" para ${primary.full_name}.`,
                 delivery_status: 'sent' as const,
                 opened_count: 0,
                 created_at: nowIso,
@@ -337,7 +342,7 @@ export default function PipelineClient({
                   onChange={(e) => setSelectedCadenceId(e.target.value)}
                   className="bg-[#111113] text-zinc-200 text-xs px-3 py-1.5 rounded-full border border-zinc-800/80 focus:outline-hidden cursor-pointer"
                 >
-                  {AVAILABLE_CADENCES.map((cad) => (
+                  {cadences.map((cad) => (
                     <option key={cad.id} value={cad.id} className="bg-[#111113]">
                       {cad.name}
                     </option>

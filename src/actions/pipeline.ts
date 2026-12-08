@@ -3,15 +3,22 @@
 import { revalidatePath } from 'next/cache';
 import { getEscolasComContatos } from '@/lib/repositorio/escolas';
 import { updateLeadStatus } from '@/actions/leads';
+import { iniciarSequencia } from '@/actions/sequencias';
 import { createClient as createServerSupabaseClient } from '@/lib/supabase/server';
-import { EscolaComContatos, StatusFunil, TipoContato } from '@/types/database';
+import { supabaseAdmin } from '@/lib/supabase/admin';
+import { EscolaComContatos, Interacao, StatusFunil, TipoContato } from '@/types/database';
 import {
   DecisionMaker,
+  Message,
   SchoolSegment,
   SchoolStatus,
   SchoolWithRelations,
 } from '@/types/prospeccao';
-import { MOCK_SCHOOLS } from '@/lib/mock-schools';
+
+export interface PipelineCadenceOption {
+  id: string;
+  name: string;
+}
 
 function mapStatusFunilToSchoolStatus(statusFunil: StatusFunil): SchoolStatus {
   switch (statusFunil) {
@@ -89,7 +96,46 @@ function formatStepLabel(escola: EscolaComContatos): string {
   return escola.motivo_descarte || 'Sem interesse / Descartada';
 }
 
-function mapEscolaToSchool(escola: EscolaComContatos): SchoolWithRelations {
+function mapInteracaoToMessage(item: Interacao, fallbackDmId: string): Message | null {
+  if (!item.escola_id) return null;
+  const isEmail = item.tipo === 'email_enviado' || item.tipo === 'email_respondido';
+  const isWhatsApp = item.tipo === 'whatsapp';
+  if (!isEmail && !isWhatsApp) return null;
+
+  const meta = (item.metadata && typeof item.metadata === 'object' ? item.metadata : {}) as Record<
+    string,
+    unknown
+  >;
+  const isInbound =
+    item.tipo === 'email_respondido' ||
+    meta.direcao === 'recebida' ||
+    meta.direction === 'inbound';
+  const statusEntrega = String(meta.status_entrega || '').toLowerCase();
+
+  let deliveryStatus: Message['delivery_status'] = isInbound ? 'replied' : 'sent';
+  if (statusEntrega === 'entregue') deliveryStatus = 'delivered';
+  else if (statusEntrega === 'aberto' || statusEntrega === 'clicado') deliveryStatus = 'opened';
+  else if (statusEntrega.includes('bounce') || statusEntrega === 'erro') deliveryStatus = 'failed';
+
+  return {
+    id: item.id,
+    school_id: item.escola_id,
+    decision_maker_id: item.contato_id || fallbackDmId,
+    channel: isWhatsApp ? 'whatsapp' : 'email',
+    direction: isInbound ? 'inbound' : 'outbound',
+    sender_type: isInbound ? 'lead' : 'human',
+    subject: item.assunto || null,
+    body: item.conteudo || '',
+    delivery_status: deliveryStatus,
+    opened_count: typeof meta.aberturas === 'number' ? meta.aberturas : 0,
+    created_at: item.criado_em,
+  };
+}
+
+function mapEscolaToSchool(
+  escola: EscolaComContatos,
+  interacoesDaEscola: Interacao[]
+): SchoolWithRelations {
   const contatosOrdenados = [...(escola.contatos || [])].sort(
     (a, b) => Number(b.principal) - Number(a.principal)
   );
@@ -104,7 +150,7 @@ function mapEscolaToSchool(escola: EscolaComContatos): SchoolWithRelations {
       email: c.email,
       email_verified: c.email_status === 'valido',
       whatsapp: c.telefone || (index === 0 ? escola.telefone : null),
-      whatsapp_verified: Boolean(c.telefone),
+      whatsapp_verified: Boolean(c.telefone || escola.telefone),
       linkedin_url: c.linkedin_url,
       is_primary: c.principal || index === 0,
     }));
@@ -118,11 +164,24 @@ function mapEscolaToSchool(escola: EscolaComContatos): SchoolWithRelations {
       email: escola.email_geral,
       email_verified: escola.email_geral_status === 'valido',
       whatsapp: escola.telefone,
-      whatsapp_verified: false,
+      whatsapp_verified: Boolean(escola.telefone),
       linkedin_url: null,
       is_primary: true,
     });
   }
+
+  const fallbackDmId = decisionMakers[0]?.id || `inst-${escola.id}`;
+  const messages: Message[] = interacoesDaEscola
+    .map((item) => mapInteracaoToMessage(item, fallbackDmId))
+    .filter((m): m is Message => m !== null);
+
+  const instagram = escola.instagram_handle
+    ? `@${escola.instagram_handle.replace(/^@/, '')}`
+    : escola.instagram_url || null;
+
+  const summaryFallback = escola.matriculas_em
+    ? `${escola.matriculas_em} matrículas no Ensino Médio (${escola.cidade}/${escola.uf}).`
+    : `${escola.cidade}/${escola.uf} · Aguardando pesquisa de personalização no site.`;
 
   return {
     id: escola.id,
@@ -130,32 +189,30 @@ function mapEscolaToSchool(escola: EscolaComContatos): SchoolWithRelations {
     city: escola.cidade,
     state: escola.uf,
     segment: inferSegment(escola),
-    estimated_students: escola.matriculas_em || escola.matriculas_total || 320,
+    estimated_students: escola.matriculas_em || escola.matriculas_total || 0,
     website: escola.site,
-    instagram: null,
-    fit_score: escola.score ?? 72,
+    instagram,
+    fit_score: escola.score ?? 0,
     pain_point_summary:
-      escola.resumo_pesquisa ||
-      escola.gancho_personalizacao ||
-      'Escola mapeada para correção de redações do ENEM com IA e devolutiva por competência.',
+      escola.resumo_pesquisa || escola.gancho_personalizacao || summaryFallback,
     status: mapStatusFunilToSchoolStatus(escola.status_funil),
     cadence_id: null,
     current_step_label: formatStepLabel(escola),
     last_activity_at: escola.ultima_interacao || escola.atualizado_em || escola.criado_em,
     created_at: escola.criado_em,
     decision_makers: decisionMakers,
-    messages: [],
+    messages,
     data_source: 'supabase',
   };
 }
 
 /**
- * Carrega escolas e seus decisores vinculados do Supabase (incluindo já contatadas e descartadas para histórico),
- * com fallback para a base realista `MOCK_SCHOOLS` quando não houver registros.
+ * Carrega exclusivamente escolas, decisores, mensagens e cadências REAIS do Supabase.
  */
 export async function getPipelineSchoolsAction(): Promise<{
   schools: SchoolWithRelations[];
-  source: 'supabase' | 'mock';
+  cadences: PipelineCadenceOption[];
+  source: 'supabase';
 }> {
   try {
     const supabase = await createServerSupabaseClient();
@@ -163,47 +220,58 @@ export async function getPipelineSchoolsAction(): Promise<{
       data: { user },
     } = await supabase.auth.getUser();
 
-    const { data: newSchools, error: newErr } = await supabase
-      .from('schools')
-      .select('*, decision_makers(*), messages(*), meetings(*)')
-      .order('fit_score', { ascending: false })
-      .order('created_at', { ascending: false });
-
-    if (!newErr && newSchools && newSchools.length > 0) {
-      return {
-        schools: (newSchools as SchoolWithRelations[]).map((s) => ({
-          ...s,
-          decision_makers: [...(s.decision_makers || [])].sort(
-            (a, b) => Number(b.is_primary) - Number(a.is_primary)
-          ),
-          messages: s.messages || [],
-          data_source: 'supabase',
-        })),
-        source: 'supabase',
-      };
+    if (!user) {
+      return { schools: [], cadences: [], source: 'supabase' };
     }
 
-    if (user || !process.env.NEXT_PUBLIC_SUPABASE_URL) {
-      const escolasReais = await getEscolasComContatos();
-      if (escolasReais.length > 0) {
-        return {
-          schools: escolasReais.map(mapEscolaToSchool),
-          source: 'supabase',
-        };
-      }
+    const [escolasReais, { data: sequencias }, { data: interacoes }] = await Promise.all([
+      getEscolasComContatos(),
+      supabaseAdmin
+        .from('sequencias')
+        .select('id, nome')
+        .eq('ativa', true)
+        .order('criado_em', { ascending: true }),
+      supabaseAdmin
+        .from('interacoes')
+        .select('*')
+        .not('escola_id', 'is', null)
+        .in('tipo', ['email_enviado', 'email_respondido', 'whatsapp'])
+        .order('criado_em', { ascending: true })
+        .limit(1000),
+    ]);
+
+    const interacoesPorEscola = new Map<string, Interacao[]>();
+    for (const item of (interacoes as Interacao[]) || []) {
+      if (!item.escola_id) continue;
+      const list = interacoesPorEscola.get(item.escola_id) || [];
+      list.push(item);
+      interacoesPorEscola.set(item.escola_id, list);
     }
+
+    const cadences: PipelineCadenceOption[] = (sequencias || []).map((s) => ({
+      id: s.id as string,
+      name: s.nome as string,
+    }));
+
+    return {
+      schools: escolasReais.map((e) =>
+        mapEscolaToSchool(e, interacoesPorEscola.get(e.id) || [])
+      ),
+      cadences,
+      source: 'supabase',
+    };
   } catch (err) {
-    console.warn('Fallback para base demo em getPipelineSchoolsAction:', err);
+    console.error('Erro ao carregar escolas reais do Supabase:', err);
+    return {
+      schools: [],
+      cadences: [],
+      source: 'supabase',
+    };
   }
-
-  return {
-    schools: MOCK_SCHOOLS,
-    source: 'mock',
-  };
 }
 
 /**
- * Atualiza estágio da escola no funil (incluindo "contato_enviado" para marcar já contatados e "descartada" para recusas).
+ * Atualiza estágio da escola no funil real e, quando movida para cadência, tenta inscrever na sequência real.
  */
 export async function updatePipelineSchoolStageAction(params: {
   schoolIds: string[];
@@ -213,46 +281,31 @@ export async function updatePipelineSchoolStageAction(params: {
   stepLabel?: string;
   motivo?: string;
 }): Promise<{ success: boolean; updatedCount: number; error?: string }> {
-  const { schoolIds, newStatus, oldStatus, cadenceId, stepLabel, motivo } = params;
+  const { schoolIds, newStatus, oldStatus, motivo } = params;
   if (!schoolIds || schoolIds.length === 0) {
     return { success: true, updatedCount: 0 };
   }
 
-  const realIds = schoolIds.filter((id) => !id.startsWith('mock-'));
-  if (realIds.length === 0) {
-    return { success: true, updatedCount: schoolIds.length };
-  }
-
   try {
-    const supabase = await createServerSupabaseClient();
-
-    const { data: updatedNew, error: errNew } = await supabase
-      .from('schools')
-      .update({
-        status: newStatus,
-        ...(cadenceId !== undefined ? { cadence_id: cadenceId } : {}),
-        ...(stepLabel ? { current_step_label: stepLabel } : {}),
-        last_activity_at: new Date().toISOString(),
-      })
-      .in('id', realIds)
-      .select('id');
-
-    if (!errNew && updatedNew && updatedNew.length > 0) {
-      revalidatePath('/pipeline');
-      revalidatePath('/');
-      return { success: true, updatedCount: updatedNew.length };
-    }
-
     const statusFunil = mapSchoolStatusToStatusFunil(newStatus);
     const oldStatusFunil = oldStatus ? mapSchoolStatusToStatusFunil(oldStatus) : undefined;
     let updated = 0;
-    for (const id of realIds) {
+
+    for (const id of schoolIds) {
+      if (newStatus === 'na_cadencia') {
+        const enrolled = await iniciarSequencia(id);
+        if (enrolled.success) {
+          updated += 1;
+          continue;
+        }
+      }
       const res = await updateLeadStatus(id, statusFunil, oldStatusFunil, motivo);
       if (res.success) updated += 1;
     }
 
     revalidatePath('/pipeline');
     revalidatePath('/');
+    revalidatePath('/fila');
     return { success: true, updatedCount: updated };
   } catch (err) {
     return {

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { X, Check, ArrowRight, ArrowLeft, FileText, Upload, Sparkles, CheckCircle2 } from 'lucide-react';
 import { CreationModalType } from './BDRTypes';
 
@@ -11,38 +11,41 @@ interface BDRCreationModalProps {
   onSuccess: (data: { type: CreationModalType; nome: string; modo: string }) => void;
 }
 
+const DEFAULTS_BY_TYPE: Record<
+  Exclude<CreationModalType, null>,
+  { nome: string; modo: string }
+> = {
+  nova_cadencia: { nome: 'Cadência Ensino Médio DF', modo: 'zero' },
+  criar_lista: { nome: 'Escolas Ensino Médio DF/GO', modo: 'zero' },
+  adicionar_fonte: { nome: 'Censo INEP + Google Places', modo: 'zero' },
+  importar_leads: { nome: 'escolas_enem.csv', modo: 'csv' },
+};
+
 export default function BDRCreationModal({
   type,
   isOpen,
   onClose,
   onSuccess,
 }: BDRCreationModalProps) {
-  const [step, setStep] = useState<1 | 2>(1);
-  const [nome, setNome] = useState('');
-  const [modo, setModo] = useState<string>('zero');
-  const [concluido, setConcluido] = useState(false);
-
-  useEffect(() => {
-    if (isOpen) {
-      setStep(1);
-      setConcluido(false);
-      if (type === 'nova_cadencia') {
-        setNome('Outbound Mid-market Q3');
-        setModo('zero');
-      } else if (type === 'criar_lista') {
-        setNome('Fintechs em Expansão 2026');
-        setModo('zero');
-      } else if (type === 'adicionar_fonte') {
-        setNome('LinkedIn Sales Navigator');
-        setModo('zero');
-      } else if (type === 'importar_leads') {
-        setNome('Base Contatos Q3.csv');
-        setModo('csv');
-      }
-    }
-  }, [isOpen, type]);
-
   if (!isOpen || !type) return null;
+
+  return <BDRCreationModalInner key={type} type={type} onClose={onClose} onSuccess={onSuccess} />;
+}
+
+function BDRCreationModalInner({
+  type,
+  onClose,
+  onSuccess,
+}: {
+  type: Exclude<CreationModalType, null>;
+  onClose: () => void;
+  onSuccess: (data: { type: CreationModalType; nome: string; modo: string }) => void;
+}) {
+  const defaults = DEFAULTS_BY_TYPE[type];
+  const [step, setStep] = useState<1 | 2>(1);
+  const [nome, setNome] = useState(defaults.nome);
+  const [modo, setModo] = useState<string>(defaults.modo);
+  const [concluido, setConcluido] = useState(false);
 
   const modalConfigs = {
     nova_cadencia: {
