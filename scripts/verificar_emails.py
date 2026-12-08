@@ -415,23 +415,6 @@ def main():
     print(f"Custo Total Estimado: ${stats['custo_total_usd']:.4f} USD")
     print("=" * 65 + "\n")
 
-    print("\n" + "=" * 65)
-    print("RESUMO DA VERIFICAÇÃO DE E-MAILS")
-    print("=" * 65)
-    print(f"Total de E-mails Analisados: {total_pendentes}")
-    print(f"  - Reutilizados do Cache (<= 90 dias): {stats['cache']}")
-    print(f"  - Novas Consultas Realizadas:        {stats['novas_verificacoes']}")
-    print("-" * 65)
-    print("DISTRIBUIÇÃO DE STATUS:")
-    print(f"  - Válidos:      {stats['valido']:>4}")
-    print(f"  - Inválidos:    {stats['invalido']:>4}")
-    print(f"  - Arriscados:   {stats['arriscado']:>4}")
-    print(f"  - Catch-all:    {stats['catch_all']:>4}")
-    print(f"  - Desconhecidos:{stats['desconhecido']:>4}")
-    print("-" * 65)
-    print(f"Custo Total Estimado: ${stats['custo_total_usd']:.4f} USD")
-    print("=" * 65 + "\n")
-
 
 if __name__ == "__main__":
     main()
