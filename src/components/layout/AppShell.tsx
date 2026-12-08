@@ -12,7 +12,7 @@ const ROUTE_TITLES: { prefix: string; title: string }[] = [
   { prefix: '/pipeline', title: 'Escolas & Pipeline' },
   { prefix: '/cadencias', title: 'Cadências' },
   { prefix: '/inbox', title: 'Inbox' },
-  { prefix: '/agente', title: 'Agente IA' },
+  { prefix: '/agente', title: 'Agente Diário' },
   { prefix: '/fila', title: 'Fila de Envios' },
   { prefix: '/configuracoes', title: 'Configurações' },
 ];

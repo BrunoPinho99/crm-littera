@@ -1,10 +1,11 @@
 import { requireUser } from '@/lib/auth';
+import HeaderNav from '@/components/HeaderNav';
 import { getHistoricoExecucoesAction, getLoteHojeAction, getLastAgentExecution } from '@/actions/leads';
 import AgenteClient from './AgenteClient';
 
 export const metadata = {
-  title: 'Agente SDR Conversacional | Littera CRM',
-  description: 'Assistente conversacional com Tool Calling conectado ao Supabase e histórico do Agente SDR',
+  title: 'Histórico do Agente SDR | Littera CRM',
+  description: 'Histórico detalhado de execuções, entregas de leads diárias e custos do Agente SDR',
 };
 
 export default async function AgentePage() {
@@ -17,10 +18,15 @@ export default async function AgentePage() {
   ]);
 
   return (
-    <AgenteClient
-      initialHistorico={historico}
-      initialLoteHoje={loteHoje}
-      initialUltimaExecucao={ultimaExecucao}
-    />
+    <main className="min-h-screen bg-slate-50 dark:bg-[#09090b] text-slate-900 dark:text-neutral-100 flex flex-col transition-colors duration-300">
+      <HeaderNav />
+      <div className="flex-1 flex flex-col p-6 max-w-7xl mx-auto w-full">
+        <AgenteClient
+          initialHistorico={historico}
+          initialLoteHoje={loteHoje}
+          initialUltimaExecucao={ultimaExecucao}
+        />
+      </div>
+    </main>
   );
 }

@@ -8,7 +8,6 @@ import {
   Kanban,
   Workflow,
   Inbox,
-  Bot,
   Settings,
   PanelLeftClose,
   PanelLeftOpen,
@@ -63,11 +62,6 @@ export default function Sidebar({
       label: 'Inbox',
       icon: Inbox,
       badge: unreadInboxCount,
-    },
-    {
-      href: '/agente',
-      label: 'Agente IA',
-      icon: Bot,
     },
   ];
 
