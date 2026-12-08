@@ -172,46 +172,64 @@ def gerar_pesquisa_personalizacao(
         f"CONTEÚDO DAS PÁGINAS DO SITE OFICIAL:\n{texto_completo_site}"
     )
 
+    def _chamar_gemini_pers():
+        return chamar_gemini_json(
+            system_prompt=system_prompt.replace(
+                "5. Chame a ferramenta gerar_personalizacao_escola com os dados extraídos.",
+                "5. Retorne os dados extraídos no formato JSON solicitado.",
+            ),
+            user_prompt=user_prompt,
+            formato_json=(
+                '{"resumo_pesquisa": "string ou null", "gancho_personalizacao": "string ou null", '
+                '"fato_literal_citado": "string ou null", "url_fonte": "string ou null"}'
+            ),
+            max_tokens=600,
+            temperature=0.1,
+        )
+
     try:
         if key:
-            client = anthropic.Anthropic(api_key=key)
-            response = client.messages.create(
-                model=model_name,
-                max_tokens=600,
-                temperature=0.1,
-                system=system_prompt,
-                tools=[SCHEMA_PERSONALIZACAO],
-                tool_choice={"type": "tool", "name": "gerar_personalizacao_escola"},
-                messages=[{"role": "user", "content": user_prompt}]
-            )
+            try:
+                client = anthropic.Anthropic(api_key=key)
+                response = client.messages.create(
+                    model=model_name,
+                    max_tokens=600,
+                    temperature=0.1,
+                    system=system_prompt,
+                    tools=[SCHEMA_PERSONALIZACAO],
+                    tool_choice={"type": "tool", "name": "gerar_personalizacao_escola"},
+                    messages=[{"role": "user", "content": user_prompt}]
+                )
 
-            in_tokens = response.usage.input_tokens
-            out_tokens = response.usage.output_tokens
-            custo_usd = (in_tokens / 1_000_000.0) * DEFAULT_PRICE_INPUT_PER_M + (out_tokens / 1_000_000.0) * DEFAULT_PRICE_OUTPUT_PER_M
+                in_tokens = response.usage.input_tokens
+                out_tokens = response.usage.output_tokens
+                custo_usd = (in_tokens / 1_000_000.0) * DEFAULT_PRICE_INPUT_PER_M + (out_tokens / 1_000_000.0) * DEFAULT_PRICE_OUTPUT_PER_M
 
-            tool_call = next((b for b in response.content if b.type == "tool_use"), None)
-            if not tool_call or not isinstance(tool_call.input, dict):
-                logging.warning(f"Claude não retornou chamada de ferramenta para escola {nome}")
-                resultado_padrao["custo_usd"] = custo_usd
-                resultado_padrao["tokens_input"] = in_tokens
-                resultado_padrao["tokens_output"] = out_tokens
-                return resultado_padrao
-
-            dados = tool_call.input
+                tool_call = next((b for b in response.content if b.type == "tool_use"), None)
+                if not tool_call or not isinstance(tool_call.input, dict):
+                    logging.warning(f"Claude não retornou chamada de ferramenta para escola {nome}")
+                    if gemini_disponivel():
+                        dados, meta_g = _chamar_gemini_pers()
+                        in_tokens = meta_g.get("input_tokens", 0)
+                        out_tokens = meta_g.get("output_tokens", 0)
+                        custo_usd = meta_g.get("custo_usd", 0.0)
+                    else:
+                        resultado_padrao["custo_usd"] = custo_usd
+                        resultado_padrao["tokens_input"] = in_tokens
+                        resultado_padrao["tokens_output"] = out_tokens
+                        return resultado_padrao
+                else:
+                    dados = tool_call.input
+            except Exception as claude_ex:
+                logging.warning(f"Falha Anthropic na personalização de {nome}: {claude_ex}")
+                if not gemini_disponivel():
+                    raise
+                dados, meta_g = _chamar_gemini_pers()
+                in_tokens = meta_g.get("input_tokens", 0)
+                out_tokens = meta_g.get("output_tokens", 0)
+                custo_usd = meta_g.get("custo_usd", 0.0)
         else:
-            dados, meta_g = chamar_gemini_json(
-                system_prompt=system_prompt.replace(
-                    "5. Chame a ferramenta gerar_personalizacao_escola com os dados extraídos.",
-                    "5. Retorne os dados extraídos no formato JSON solicitado.",
-                ),
-                user_prompt=user_prompt,
-                formato_json=(
-                    '{"resumo_pesquisa": "string ou null", "gancho_personalizacao": "string ou null", '
-                    '"fato_literal_citado": "string ou null", "url_fonte": "string ou null"}'
-                ),
-                max_tokens=600,
-                temperature=0.1,
-            )
+            dados, meta_g = _chamar_gemini_pers()
             in_tokens = meta_g.get("input_tokens", 0)
             out_tokens = meta_g.get("output_tokens", 0)
             custo_usd = meta_g.get("custo_usd", 0.0)

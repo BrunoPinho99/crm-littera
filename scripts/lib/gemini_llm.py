@@ -1,14 +1,17 @@
 """
 Cliente leve para a API do Google Gemini (REST) com saída JSON estruturada.
-Usado como provedor alternativo ao Anthropic Claude quando apenas GEMINI_API_KEY está configurada.
+Usado como provedor principal/fallback quando ANTHROPIC_API_KEY não está configurada ou falha.
 """
 
 import os
 import json
+import time
 import logging
 from typing import Any, Dict, Optional, Tuple
 
 import requests
+
+from scripts.lib.supabase_client import load_env_local_if_needed
 
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
@@ -19,11 +22,18 @@ DEFAULT_GEMINI_PRICE_OUTPUT_PER_M = 0.40
 
 
 def gemini_disponivel() -> bool:
-    return bool(os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_GENERATIVE_AI_API_KEY"))
+    load_env_local_if_needed()
+    return bool(
+        (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_GENERATIVE_AI_API_KEY") or "")
+        .strip()
+        .strip('"')
+        .strip("'")
+    )
 
 
 def anthropic_disponivel() -> bool:
-    return bool(os.getenv("ANTHROPIC_API_KEY"))
+    load_env_local_if_needed()
+    return bool((os.getenv("ANTHROPIC_API_KEY") or "").strip().strip('"').strip("'"))
 
 
 def _extrair_json(texto: str) -> Dict[str, Any]:
@@ -37,7 +47,8 @@ def _extrair_json(texto: str) -> Dict[str, Any]:
     if inicio == -1 or fim == -1:
         return {}
     try:
-        return json.loads(texto[inicio:fim + 1])
+        parsed = json.loads(texto[inicio:fim + 1])
+        return parsed if isinstance(parsed, dict) else {}
     except json.JSONDecodeError:
         return {}
 
@@ -54,9 +65,16 @@ def chamar_gemini_json(
     Chama o Gemini exigindo resposta em JSON puro no formato descrito em `formato_json`.
     Retorna (dados_json, metadados_custo).
     """
+    load_env_local_if_needed()
     api_key = (os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_GENERATIVE_AI_API_KEY") or "").strip().strip('"').strip("'")
     model_name = (modelo or os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL).strip().strip('"').strip("'")
-    meta_vazia = {"modelo": model_name, "input_tokens": 0, "output_tokens": 0, "custo_usd": 0.0}
+    meta_vazia = {
+        "provedor": "gemini",
+        "modelo": model_name,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "custo_usd": 0.0,
+    }
 
     if not api_key:
         logging.warning("GEMINI_API_KEY não configurada. Chamada ao Gemini ignorada.")
@@ -89,7 +107,6 @@ def chamar_gemini_json(
                 timeout=25,
             )
             if resp.status_code in (429, 500, 502, 503, 504) and tentativa < 1:
-                import time
                 time.sleep(2)
                 continue
             if resp.status_code != 200:
@@ -109,14 +126,14 @@ def chamar_gemini_json(
             custo = (in_tok * price_in + out_tok * price_out) / 1_000_000.0
 
             return dados, {
+                "provedor": "gemini",
                 "modelo": model_name,
                 "input_tokens": in_tok,
                 "output_tokens": out_tok,
                 "custo_usd": round(custo, 6),
             }
         except Exception as ex:
-            if tentativa < 2:
-                import time
+            if tentativa < 1:
                 time.sleep(2 * (tentativa + 1))
                 continue
             logging.error(f"Erro ao chamar Gemini API: {ex}")

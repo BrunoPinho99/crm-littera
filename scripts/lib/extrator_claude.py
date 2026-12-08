@@ -165,11 +165,16 @@ def validar_extracao(
     paginas_por_url = {p["url"].rstrip("/"): p for p in paginas}
 
     pessoas_validadas: List[Dict[str, Any]] = []
-    for pessoa in extracao.get("pessoas", []):
-        nome = pessoa.get("nome", "").strip()
+    for pessoa in extracao.get("pessoas") or []:
+        if not isinstance(pessoa, dict):
+            continue
+        nome = (pessoa.get("nome") or "").strip()
         url_fonte = (pessoa.get("url_fonte") or "").rstrip("/")
-        trecho = pessoa.get("trecho_literal", "").strip()
+        trecho = (pessoa.get("trecho_literal") or "").strip()
         email = pessoa.get("email")
+
+        if not nome:
+            continue
 
         pag = paginas_por_url.get(url_fonte)
         if not pag:
@@ -221,9 +226,13 @@ def validar_extracao(
 
     # Valida e-mails institucionais
     institucionais_validados: List[Dict[str, Any]] = []
-    for inst in extracao.get("emails_institucionais", []):
-        em = inst.get("email", "").strip().lower()
+    for inst in extracao.get("emails_institucionais") or []:
+        if not isinstance(inst, dict):
+            continue
+        em = (inst.get("email") or "").strip().lower()
         url_f = (inst.get("url_fonte") or "").rstrip("/")
+        if not em:
+            continue
         pag = paginas_por_url.get(url_f)
         if not pag:
             for u, p_item in paginas_por_url.items():
@@ -248,6 +257,32 @@ def validar_extracao(
         "trecho_ensino_medio": extracao.get("trecho_ensino_medio")
     }
 
+def _executar_gemini_fallback(
+    nome_escola: str,
+    paginas: List[Dict[str, Any]],
+    user_prompt: str,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Executa extração estruturada via Gemini mantendo o mesmo contrato JSON e validação anti-alucinação."""
+    dados, meta_custo = chamar_gemini_json(
+        system_prompt=SYSTEM_PROMPT,
+        user_prompt=user_prompt,
+        formato_json=FORMATO_JSON_EXTRACAO,
+        max_tokens=2048,
+        temperature=0.0,
+    )
+    logging.info(
+        f"  -> Extração via Gemini ({meta_custo.get('modelo', 'gemini')}): "
+        f"{len(dados.get('pessoas') or [])} pessoa(s) bruta(s) identificada(s)."
+    )
+    raw_output = {
+        "pessoas": dados.get("pessoas") or [],
+        "emails_institucionais": dados.get("emails_institucionais") or [],
+        "oferece_ensino_medio_no_site": dados.get("oferece_ensino_medio_no_site"),
+        "trecho_ensino_medio": dados.get("trecho_ensino_medio"),
+    }
+    return validar_extracao(raw_output, paginas), meta_custo
+
+
 def extrair_decisores_com_claude(
     nome_escola: str,
     dominio: Optional[str],
@@ -256,11 +291,11 @@ def extrair_decisores_com_claude(
     modelo: Optional[str] = None
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """
-    Envia o conteúdo rastreado das páginas para o modelo Claude via Tool Use
-    e aplica validação estrita anti-alucinação.
+    Envia o conteúdo rastreado das páginas para o modelo Claude (ou Gemini automaticamente quando
+    ANTHROPIC_API_KEY não estiver configurada / falhar) e aplica validação estrita anti-alucinação.
     Retorna: (resultado_validado, metadados_custo)
     """
-    key = api_key or os.getenv("ANTHROPIC_API_KEY")
+    key = api_key if api_key is not None else os.getenv("ANTHROPIC_API_KEY")
     # Padrão: claude-3-5-haiku-latest (ou claude-3-5-sonnet-latest se configurado)
     model_name = modelo or os.getenv("ANTHROPIC_MODEL", "claude-3-5-haiku-latest")
 
@@ -289,22 +324,9 @@ def extrair_decisores_com_claude(
         "com seus respectivos trechos literais de comprovação utilizando a ferramenta extrair_decisores_escola."
     )
 
-    # Provedor alternativo: Gemini (quando não há chave Anthropic)
+    # Provedor alternativo nativo: Gemini quando não há chave Anthropic
     if not key:
-        dados, meta_custo = chamar_gemini_json(
-            system_prompt=SYSTEM_PROMPT,
-            user_prompt=user_prompt,
-            formato_json=FORMATO_JSON_EXTRACAO,
-            max_tokens=2048,
-            temperature=0.0,
-        )
-        raw_output = {
-            "pessoas": dados.get("pessoas") or [],
-            "emails_institucionais": dados.get("emails_institucionais") or [],
-            "oferece_ensino_medio_no_site": dados.get("oferece_ensino_medio_no_site"),
-            "trecho_ensino_medio": dados.get("trecho_ensino_medio"),
-        }
-        return validar_extracao(raw_output, paginas), meta_custo
+        return _executar_gemini_fallback(nome_escola, paginas, user_prompt)
 
     client = anthropic.Anthropic(api_key=key)
 
@@ -321,9 +343,11 @@ def extrair_decisores_com_claude(
 
         # Extrai os dados retornados no tool_use
         raw_output: Dict[str, Any] = {"pessoas": [], "emails_institucionais": []}
+        encontrou_tool = False
         for block in response.content:
-            if block.type == "tool_use" and block.name == "extrair_decisores_escola":
+            if block.type == "tool_use" and block.name == "extrair_decisores_escola" and isinstance(block.input, dict):
                 raw_output = block.input
+                encontrou_tool = True
                 break
 
         # Coleta contagem de tokens e calcula custo
@@ -335,11 +359,16 @@ def extrair_decisores_com_claude(
         custo_usd = (in_tokens * price_in / 1_000_000.0) + (out_tokens * price_out / 1_000_000.0)
 
         meta_custo = {
+            "provedor": "claude",
             "modelo": model_name,
             "input_tokens": in_tokens,
             "output_tokens": out_tokens,
             "custo_usd": round(custo_usd, 6)
         }
+
+        if not encontrou_tool and gemini_disponivel():
+            logging.warning(f"Claude não retornou tool_use válido para {nome_escola}. Ativando fallback Gemini.")
+            return _executar_gemini_fallback(nome_escola, paginas, user_prompt)
 
         # Aplica validação de fidelidade contra o HTML/texto das páginas
         resultado_validado = validar_extracao(raw_output, paginas)
@@ -347,4 +376,7 @@ def extrair_decisores_com_claude(
 
     except Exception as ex:
         logging.error(f"Erro ao chamar Anthropic API para {nome_escola}: {ex}")
-        return {"pessoas": [], "emails_institucionais": []}, {"input_tokens": 0, "output_tokens": 0, "custo_usd": 0.0}
+        if gemini_disponivel():
+            logging.info(f"  -> Ativando fallback automático para Gemini em {nome_escola}...")
+            return _executar_gemini_fallback(nome_escola, paginas, user_prompt)
+        return {"pessoas": [], "emails_institucionais": []}, {"provedor": "claude", "modelo": model_name, "input_tokens": 0, "output_tokens": 0, "custo_usd": 0.0}

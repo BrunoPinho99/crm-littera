@@ -158,8 +158,8 @@ function mapEscolaToSchool(
       role: formatRoleLabel(c.tipo, c.cargo),
       email: c.email,
       email_verified: c.email_status === 'valido',
-      whatsapp: c.telefone || (index === 0 ? escola.telefone : null),
-      whatsapp_verified: Boolean(c.telefone || escola.telefone),
+      whatsapp: c.telefone || (index === 0 ? (escola.whatsapp || escola.telefone) : null),
+      whatsapp_verified: Boolean(c.telefone || escola.whatsapp || escola.telefone),
       linkedin_url: c.linkedin_url,
       is_primary: c.principal || index === 0,
     }));
@@ -172,8 +172,8 @@ function mapEscolaToSchool(
       role: 'Contato Institucional',
       email: escola.email_geral,
       email_verified: escola.email_geral_status === 'valido',
-      whatsapp: escola.telefone,
-      whatsapp_verified: Boolean(escola.telefone),
+      whatsapp: escola.whatsapp || escola.telefone,
+      whatsapp_verified: Boolean(escola.whatsapp || escola.telefone),
       linkedin_url: null,
       is_primary: true,
     });

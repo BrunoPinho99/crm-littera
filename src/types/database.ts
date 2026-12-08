@@ -64,6 +64,8 @@ export interface Escola {
   endereco: string | null;
   cep: string | null;
   telefone: string | null;
+  whatsapp?: string | null;
+  crawl_status?: string | null;
   email_geral: string | null;
   email_geral_status?: EmailStatus;
   email_geral_verificado_em?: string | null;
