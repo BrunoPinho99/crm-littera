@@ -645,7 +645,7 @@ export default function KanbanBoard({
                                 )}
                                 {ultimaResposta?.justificativa && (
                                   <p className="text-[10px] text-purple-800 dark:text-purple-300 font-medium mt-1 line-clamp-1">
-                                    IA: {ultimaResposta.justificativa}
+                                    Classificação: {ultimaResposta.justificativa}
                                   </p>
                                 )}
                               </div>

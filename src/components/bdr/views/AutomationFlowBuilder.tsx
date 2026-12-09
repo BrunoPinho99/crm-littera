@@ -111,7 +111,7 @@ function ActionNode({ data, selected }: NodeProps) {
           icon: <Mail className="w-3.5 h-3.5" />,
           color: 'text-white',
           bgColor: 'bg-white/10',
-          badge: 'E-mail IA',
+          badge: 'E-mail',
         };
       case 'whatsapp':
         return {
@@ -312,10 +312,10 @@ export default function AutomationFlowBuilder({
         position: { x: 380, y: 130 },
         data: {
           tipo: 'email',
-          titulo: 'E-mail de introdução (IA)',
+          titulo: 'E-mail de introdução',
           subtitulo: 'Personalizado para o decisor',
           texto:
-            'Oi {primeiro_nome}, notei o trabalho inovador da {escola}. Gostaria de compartilhar como ajudamos times a estruturarem processos comerciais previsíveis.',
+            'Oi {primeiro_nome}, acompanho o trabalho da {escola}. Gostaria de mostrar como apoiamos a correção de redações no padrão ENEM (5 competências do INEP), reduzindo sobrecarga docente.',
           botaoTexto: 'Agendar demonstração',
           botaoLink: 'https://cal.com/littera/demo',
         },
@@ -503,7 +503,7 @@ export default function AutomationFlowBuilder({
     } else if (tipo === 'email') {
       dataPayload = {
         tipo: 'email',
-        titulo: 'Novo E-mail IA',
+        titulo: 'Novo E-mail',
         subtitulo: 'Cadência personalizada',
         texto: 'Olá {primeiro_nome}, gostaria de conectar sobre a {escola}.',
       };
@@ -893,7 +893,7 @@ export default function AutomationFlowBuilder({
                 </div>
                 <div>
                   <span className="text-xs font-semibold text-[#FAFAFA] block">
-                    E-mail com IA
+                    E-mail personalizado
                   </span>
                   <span className="text-[11px] text-[#9CA3AF]">
                     Envio de e-mail com variáveis personalizadas pelo agente.
@@ -995,10 +995,10 @@ export default function AutomationFlowBuilder({
 
             <div className="space-y-2">
               <span className="text-[10px] font-mono uppercase tracking-wider text-[#9CA3AF]">
-                Visualização do 1º Passo Resolvido com IA
+                Visualização do 1º Passo Resolvido
               </span>
               <div className="p-3.5 rounded-xl bg-[#0B0B0D] border border-white/8 text-xs text-[#FAFAFA] leading-relaxed">
-                Oi Marina, notei o trabalho inovador da Colégio Sigma. Gostaria de compartilhar como ajudamos times a estruturarem processos comerciais previsíveis.
+                Oi Marina, acompanho o trabalho da Colégio Sigma. Gostaria de mostrar como apoiamos a correção de redações no modelo ENEM (5 competências do INEP), reduzindo a sobrecarga da equipe docente.
               </div>
             </div>
 

@@ -255,7 +255,7 @@ export const MOCK_SCHOOLS: SchoolWithRelations[] = [
     instagram: '@objetivodf',
     fit_score: 94,
     pain_point_summary:
-      'Alta procura por diferencial tecnológico para alunos do Ensino Médio; diretoria avaliando ferramentas de IA para elevar média de redação em 2027.',
+      'Alta procura por diferencial pedagógico para alunos do Ensino Médio; diretoria avaliando plataforma de correção de redações ENEM para elevar desempenho em 2027.',
     status: 'respondeu',
     cadence_id: 'cad-enem-padrao',
     current_step_label: 'Respondeu no WhatsApp · há 18 min',

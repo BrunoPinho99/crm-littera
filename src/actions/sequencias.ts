@@ -55,14 +55,14 @@ export async function iniciarSequencia(
 
     const listaContatos: Contato[] = (contatos as Contato[]) || [];
 
-    // Se nenhum contato tem e-mail, usa o e-mail institucional (email_geral) da escola como contato
-    if (!listaContatos.some((c) => Boolean(c.email))) {
-      const { data: escolaData } = await supabaseAdmin
-        .from('escolas')
-        .select('id, nome, email_geral, email_geral_status')
-        .eq('id', escolaId)
-        .maybeSingle();
+    // Se nenhum contato tem e-mail, usa o e-mail institucional (email_geral) ou WhatsApp da escola
+    const { data: escolaData } = await supabaseAdmin
+      .from('escolas')
+      .select('id, nome, email_geral, email_geral_status, whatsapp, telefone')
+      .eq('id', escolaId)
+      .maybeSingle();
 
+    if (!listaContatos.some((c) => Boolean(c.email))) {
       const emailGeral = escolaData?.email_geral?.trim().toLowerCase();
       if (emailGeral) {
         const jaTemPrincipal = listaContatos.some((c) => c.principal);
@@ -75,6 +75,7 @@ export async function iniciarSequencia(
             tipo: 'secretaria',
             email: emailGeral,
             email_status: escolaData?.email_geral_status || 'nao_verificado',
+            telefone: escolaData?.whatsapp || escolaData?.telefone || null,
             fonte: 'site',
             principal: !jaTemPrincipal,
           })
@@ -88,11 +89,32 @@ export async function iniciarSequencia(
         if (novoContato) {
           listaContatos.push(novoContato as Contato);
         }
+      } else if (listaContatos.length === 0 && (escolaData?.whatsapp || escolaData?.telefone)) {
+        const { data: novoContatoWa, error: novoWaErr } = await supabaseAdmin
+          .from('contatos')
+          .insert({
+            escola_id: escolaId,
+            nome: null,
+            cargo: 'Contato Direto',
+            tipo: 'outro',
+            telefone: escolaData?.whatsapp || escolaData?.telefone || null,
+            fonte: 'site',
+            principal: true,
+          })
+          .select()
+          .single();
+
+        if (novoWaErr) {
+          return { success: false, error: `Não foi possível registrar contato para sequência: ${novoWaErr.message}` };
+        }
+        if (novoContatoWa) {
+          listaContatos.push(novoContatoWa as Contato);
+        }
       }
     }
 
     if (listaContatos.length === 0) {
-      return { success: false, error: 'Escola sem contatos ou e-mail cadastrados.' };
+      return { success: false, error: 'Escola sem contatos, e-mail ou WhatsApp cadastrados.' };
     }
 
     // Verifica na hora (sintaxe + MX) os e-mails que ainda não passaram pela verificação
@@ -145,13 +167,25 @@ export async function iniciarSequencia(
         });
 
       if (elegiveis.length === 0) {
-        return {
-          success: false,
-          error: 'Nenhum contato desta escola possui e-mail disponível para envio de sequências.',
-        };
-      }
+        const elegivelWhatsapp = listaContatos
+          .filter((c) => !c.descadastrado && Boolean(c.telefone || escolaData?.whatsapp))
+          .sort((a, b) => {
+            const pesoA = ordemTipos[a.tipo || 'outro'] || 99;
+            const pesoB = ordemTipos[b.tipo || 'outro'] || 99;
+            return pesoA - pesoB;
+          })[0];
 
-      contatoAlvo = elegiveis[0];
+        if (elegivelWhatsapp) {
+          contatoAlvo = elegivelWhatsapp;
+        } else {
+          return {
+            success: false,
+            error: 'Nenhum contato desta escola possui e-mail ou WhatsApp disponível para envio de sequências.',
+          };
+        }
+      } else {
+        contatoAlvo = elegiveis[0];
+      }
     }
 
     // 3. Escolhe a caixa com maior folga diária

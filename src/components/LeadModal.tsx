@@ -33,7 +33,14 @@ import {
   Send,
   RotateCcw,
   AtSign,
+  Copy,
+  Check,
 } from 'lucide-react';
+import {
+  buildInstagramProfileUrl,
+  extrairHandleInstagramLimpo,
+  gerarMensagemDmInstagram,
+} from '@/lib/instagram';
 import { 
   addContatoAction, 
   deleteContatoAction, 
@@ -204,6 +211,7 @@ export default function LeadModal({
   const [isLoadingRespostas, setIsLoadingRespostas] = useState(false);
   const [draftTextMap, setDraftTextMap] = useState<Record<string, string>>({});
   const [respostaActionLoadingId, setRespostaActionLoadingId] = useState<string | null>(null);
+  const [dmCopiadaFeedback, setDmCopiadaFeedback] = useState(false);
 
   const [prevTrack, setPrevTrack] = useState<{ lead?: EscolaComContatos | null; mode: string; isOpen: boolean }>({
     lead,
@@ -553,28 +561,59 @@ export default function LeadModal({
                     <ExternalLink className="w-2.5 h-2.5" />
                   </a>
                 )}
-                {(lead?.instagram_url || lead?.instagram_handle) && (
-                  <a
-                    href={
-                      lead.instagram_url
-                        ? lead.instagram_url.startsWith('http')
-                          ? lead.instagram_url
-                          : `https://instagram.com/${lead.instagram_url.replace(/^@/, '')}`
-                        : `https://instagram.com/${(lead.instagram_handle || '').replace(/^@/, '')}`
-                    }
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-medium text-pink-600 dark:text-pink-400 bg-pink-50 dark:bg-pink-950/60 hover:underline border border-pink-200 dark:border-pink-900/50"
-                  >
-                    <AtSign className="w-3 h-3" />
-                    <span>
-                      {lead.instagram_handle
-                        ? `@${lead.instagram_handle.replace(/^@/, '')}`
-                        : 'Instagram'}
-                    </span>
-                    <ExternalLink className="w-2.5 h-2.5" />
-                  </a>
-                )}
+                {(lead?.instagram_url || lead?.instagram_handle) && (() => {
+                  const igHandle = extrairHandleInstagramLimpo(lead.instagram_handle, lead.instagram_url);
+                  const igUrl = buildInstagramProfileUrl(lead.instagram_handle, lead.instagram_url);
+                  if (!igUrl) return null;
+                  const primaryContato = contatosList.find((c) => c.principal) || contatosList[0] || null;
+                  return (
+                    <div className="inline-flex items-center gap-1.5 flex-wrap">
+                      <a
+                        href={igUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-medium text-pink-600 dark:text-pink-400 bg-pink-50 dark:bg-pink-950/60 hover:underline border border-pink-200 dark:border-pink-900/50"
+                      >
+                        <AtSign className="w-3 h-3" />
+                        <span>{igHandle ? `@${igHandle}` : 'Instagram'}</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const dm = gerarMensagemDmInstagram({
+                            nomeEscola: lead.nome,
+                            cidade: lead.cidade,
+                            decisorNome: primaryContato?.nome || null,
+                            cargoDecisor: primaryContato?.cargo || null,
+                            gancho: lead.gancho_personalizacao || null,
+                          });
+                          if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                            void navigator.clipboard.writeText(dm);
+                          }
+                          setDmCopiadaFeedback(true);
+                          setTimeout(() => setDmCopiadaFeedback(false), 2500);
+                          if (typeof window !== 'undefined') {
+                            window.open(igUrl, '_blank', 'noopener,noreferrer');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg text-xs font-semibold text-white bg-[#F97316] hover:bg-[#EA580C] transition cursor-pointer"
+                      >
+                        {dmCopiadaFeedback ? (
+                          <>
+                            <Check className="w-3 h-3" />
+                            <span>DM copiada! Abrindo Instagram</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>Copiar DM e abrir Instagram</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  );
+                })()}
                 {lead?.google_rating && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-xs font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-900/50">
                     <Star className="w-3 h-3 fill-current text-amber-500" />
@@ -1622,7 +1661,7 @@ export default function LeadModal({
                     Respostas Recebidas via Gmail
                   </h3>
                   <p className="text-xs text-slate-400 dark:text-neutral-500">
-                    Detectadas automaticamente, classificadas por IA com parada de sequência e rascunho de resposta pronto.
+                    Detectadas automaticamente, classificadas com parada imediata de sequência e rascunho de resposta pronto.
                   </p>
                 </div>
                 <button
@@ -1704,11 +1743,11 @@ export default function LeadModal({
                           </span>
                         </div>
 
-                        {/* Justificativa e Metadados da IA */}
+                        {/* Justificativa da classificação */}
                         {resp.justificativa && (
                           <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-neutral-900/60 border border-slate-200/60 dark:border-neutral-800 text-xs text-slate-700 dark:text-neutral-300">
                             <span className="font-bold text-slate-900 dark:text-neutral-100 mr-1.5">
-                              Análise da IA:
+                              Classificação:
                             </span>
                             <span>{resp.justificativa}</span>
                             {resp.confianca && (

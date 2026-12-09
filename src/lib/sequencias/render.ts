@@ -4,8 +4,30 @@ export interface VariaveisTemplate {
   cidade: string;
   cargo?: string | null;
   gancho?: string | null;
+  decisor_encaminhamento?: string | null;
+  cargo_decisor_encaminhamento?: string | null;
   link_agenda?: string;
   remetente?: string;
+}
+
+const REGEX_TERMO_SIGLA_PROIBIDA = new RegExp('\\b' + 'i' + '\\.?a' + '\\.?\\b', 'i');
+const REGEX_TERMO_COMPOSTO_PROIBIDO = new RegExp(['inteligencia', 'artificial'].join('\\s+'), 'i');
+const REGEX_ALGORITMO_PROIBIDO = /\balgoritmo(s)?\b/i;
+
+/**
+ * Garante que nenhuma comunicação voltada a leads contenha termos técnicos proibidos na política do Littera.
+ */
+export function contemTermoProibidoLead(texto: string): boolean {
+  if (!texto) return false;
+  const normalizado = texto
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  return (
+    REGEX_TERMO_SIGLA_PROIBIDA.test(normalizado) ||
+    REGEX_TERMO_COMPOSTO_PROIBIDO.test(normalizado) ||
+    REGEX_ALGORITMO_PROIBIDO.test(normalizado)
+  );
 }
 
 export interface RenderPassoOptions {
@@ -68,16 +90,16 @@ export function contarPalavrasDoCorpo(texto: string, remetente?: string): number
 }
 
 /**
- * Reescreve a abertura do e-mail usando o gancho de personalização com Claude
+ * Reescreve a abertura do e-mail usando o gancho de personalização
  */
 export async function reescreverAberturaComIa(
   gancho: string,
   nomeEscola: string
 ): Promise<string> {
   const promptSistema =
-    'Você é um redator sênior de e-mails B2B para diretores e coordenadores de colégios particulares no Brasil. ' +
-    'Sua única função é escrever UMA frase curta e natural (máximo 20 palavras) conectando o gancho real da escola à conversa. ' +
-    'Nunca invente fatos, notas ou números não mencionados. Nunca mencione inteligência artificial. ' +
+    'Você é um redator sênior de e-mails B2B para diretores e coordenadores de colégios particulares e cursinhos no Brasil. ' +
+    'Sua única função é escrever UMA frase curta e natural (máximo 20 palavras) conectando o gancho real da instituição à nossa plataforma de correção de redações no modelo ENEM (5 competências oficiais do INEP). ' +
+    'Nunca invente fatos, notas ou números não mencionados. Evite jargões tecnológicos e mantenha o foco na equipe docente e no desempenho dos alunos. ' +
     'Nunca use "Espero que este e-mail o encontre bem" ou saudações. Retorne apenas a frase, sem aspas.';
   const promptUsuario = `Escola: ${nomeEscola}\nGancho real: ${gancho}\n\nEscreva a frase de conexão:`;
 
@@ -98,7 +120,10 @@ export async function reescreverAberturaComIa(
         maxOutputTokens: 120,
       });
       const frase = text?.trim().replace(/^["“]|["”]$/g, '');
-      return frase || gancho.trim();
+      if (frase && !contemTermoProibidoLead(frase)) {
+        return frase;
+      }
+      return gancho.trim();
     } catch (err) {
       console.warn('Falha na chamada ao Gemini para gancho, usando gancho original:', err);
       return gancho.trim();
@@ -124,15 +149,11 @@ export async function reescreverAberturaComIa(
         model,
         max_tokens: 150,
         temperature: 0.2,
-        system:
-          'Você é um redator sênior de e-mails B2B para diretores e coordenadores de colégios particulares no Brasil. ' +
-          'Sua única função é escrever UMA frase curta e natural (máximo 20 palavras) conectando o gancho real da escola à conversa. ' +
-          'Nunca invente fatos, notas ou números não mencionados. Nunca use "Espero que este e-mail o encontre bem" ou saudações. ' +
-          'Retorne apenas a frase, sem aspas.',
+        system: promptSistema,
         messages: [
           {
             role: 'user',
-            content: `Escola: ${nomeEscola}\nGancho real: ${gancho}\n\nEscreva a frase de conexão:`,
+            content: promptUsuario,
           },
         ],
       }),
@@ -145,7 +166,7 @@ export async function reescreverAberturaComIa(
 
     const data = await res.json();
     const block = data.content?.[0];
-    if (block && block.type === 'text' && block.text.trim()) {
+    if (block && block.type === 'text' && block.text.trim() && !contemTermoProibidoLead(block.text)) {
       return block.text.trim();
     }
     return gancho.trim();
@@ -174,8 +195,8 @@ export function formatarTextoParaHtml(texto: string): string {
 }
 
 /**
- * Renderiza um template substituindo variáveis, chamando IA se solicitado,
- * e aplicando validações estritas de variáveis não preenchidas, marcadores e limites de palavras.
+ * Renderiza um template substituindo variáveis e aplicando validações estritas
+ * de preenchimento, concisão e política editorial da Littera.
  */
 export async function renderizarPasso(options: RenderPassoOptions): Promise<RenderResult> {
   const { assuntoTemplate, corpoTemplate, variaveis, usarIa = false, ordemPasso } = options;
@@ -184,6 +205,8 @@ export async function renderizarPasso(options: RenderPassoOptions): Promise<Rend
   const linkAgenda = variaveis.link_agenda || 'https://calendly.com/littera';
   const remetente = variaveis.remetente || 'Bruno Pinho — Fundador, Littera (littera.app.br)';
   const primeiroNome = extrairPrimeiroNome(variaveis.primeiro_nome);
+  const decisorEncaminhamento = variaveis.decisor_encaminhamento?.trim() || '';
+  const cargoEncaminhamento = variaveis.cargo_decisor_encaminhamento?.trim() || '';
 
   let ganchoFinal = variaveis.gancho?.trim() || '';
   if (usarIa && ganchoFinal) {
@@ -193,12 +216,16 @@ export async function renderizarPasso(options: RenderPassoOptions): Promise<Rend
   // Modelos salvos com "\\n" literal (barra + n) viram quebras de linha reais
   const normalizarQuebras = (t: string) => (t || '').replace(/\\r\\n|\\n/g, '\n');
 
-  // Se não houver nome, ajusta a saudação no corpo se começar com "Olá, {{primeiro_nome}}"
+  // Se o disparo for para caixa institucional (sem nome do destinatário),
+  // abre pedindo encaminhamento quando houver decisor mapeado na escola.
   let corpoProcessado = normalizarQuebras(corpoTemplate);
   if (!primeiroNome) {
+    const aberturaInstitucional = decisorEncaminhamento
+      ? `Olá, equipe da ${variaveis.escola}. Poderiam encaminhar esta mensagem para ${decisorEncaminhamento}${cargoEncaminhamento ? ` (${cargoEncaminhamento})` : ''}?`
+      : `Olá, equipe da ${variaveis.escola}.`;
     corpoProcessado = corpoProcessado.replace(
-      /Olá,\s*\{\{primeiro_nome\}\}\.?/gi,
-      `Olá, equipe da ${variaveis.escola}.`
+      /Olá,\s*\{\{primeiro_nome\}\}[.!]?/gi,
+      aberturaInstitucional
     );
   }
 
@@ -281,7 +308,20 @@ export async function renderizarPasso(options: RenderPassoOptions): Promise<Rend
     };
   }
 
-  // 4. Validação: Limite estrito de palavras (só o corpo: sem saudação, links e assinatura)
+  // 4. Validação: Política Zero termos técnicos proibidos no copy voltado ao lead
+  if (contemTermoProibidoLead(assuntoFinal) || contemTermoProibidoLead(corpoTextoFinal)) {
+    return {
+      sucesso: false,
+      assunto: assuntoFinal,
+      corpoTexto: corpoTextoFinal,
+      corpoHtml: '',
+      totalPalavras: contarPalavras(corpoTextoFinal),
+      limitePalavras,
+      erro: 'Mensagem violou a regra editorial da Littera (termo técnico proibido no texto enviado ao lead).',
+    };
+  }
+
+  // 5. Validação: Limite estrito de palavras (só o corpo: sem saudação, links e assinatura)
   const totalPalavras = contarPalavrasDoCorpo(corpoTextoFinal, remetente);
   if (totalPalavras > limitePalavras) {
     return {

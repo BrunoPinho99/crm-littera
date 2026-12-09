@@ -432,39 +432,49 @@ export async function processarMensagemRecebida(
 
   const classificacao = resultadoClassificacao.classificacao;
 
-  // 7. Para a sequência de e-mails imediatamente
-  if (leadCasado.inscricaoId) {
-    const statusInscricaoMap: Record<ClassificacaoResposta, string> = {
-      interessado: 'respondida',
-      mais_informacoes: 'respondida',
-      agora_nao: 'respondida',
-      indicou_outra_pessoa: 'respondida',
-      sem_interesse: 'cancelada',
-      descadastro: 'descadastrada',
-      outro: 'pausada',
-      resposta_automatica: 'ativa',
-      bounce: 'bounce',
-    };
+  // 7. Para imediatamente TODAS as sequências e envios pendentes desta escola
+  const statusInscricaoMap: Record<ClassificacaoResposta, string> = {
+    interessado: 'respondida',
+    mais_informacoes: 'respondida',
+    agora_nao: 'respondida',
+    indicou_outra_pessoa: 'respondida',
+    sem_interesse: 'cancelada',
+    descadastro: 'descadastrada',
+    outro: 'pausada',
+    resposta_automatica: 'ativa',
+    bounce: 'bounce',
+  };
 
-    const novoStatusInscricao = statusInscricaoMap[classificacao] || 'respondida';
+  const novoStatusInscricao = statusInscricaoMap[classificacao] || 'respondida';
+  const nowStopIso = new Date().toISOString();
 
-    await supabaseAdmin
-      .from('inscricoes')
-      .update({
-        status: novoStatusInscricao,
-        motivo_fim: `Resposta recebida: ${classificacao}`,
-        atualizado_em: new Date().toISOString(),
-      })
-      .eq('id', leadCasado.inscricaoId);
+  const { data: inscricoesParadasEscola } = await supabaseAdmin
+    .from('inscricoes')
+    .update({
+      status: novoStatusInscricao,
+      motivo_fim: `Resposta recebida: ${classificacao}`,
+      proximo_envio_em: null,
+      atualizado_em: nowStopIso,
+    })
+    .eq('escola_id', leadCasado.escolaId)
+    .in('status', ['ativa', 'pausada'])
+    .select('id');
 
-    // Descarta toques futuros que estavam pendentes na fila
+  const idsInscricoesParaCancelar = Array.from(
+    new Set([
+      ...(leadCasado.inscricaoId ? [leadCasado.inscricaoId] : []),
+      ...((inscricoesParadasEscola || []).map((i) => i.id as string)),
+    ])
+  );
+
+  if (idsInscricoesParaCancelar.length > 0) {
     await supabaseAdmin
       .from('fila_envios')
       .update({
         status: 'descartado',
         erro: `Cancelado devido à resposta recebida (${classificacao})`,
       })
-      .eq('inscricao_id', leadCasado.inscricaoId)
+      .in('inscricao_id', idsInscricoesParaCancelar)
       .in('status', ['aguardando_aprovacao', 'aprovado']);
   }
 

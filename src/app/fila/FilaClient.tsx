@@ -31,6 +31,7 @@ import {
   concluirEnvioInstagramAction,
 } from '@/actions/sequencias';
 import { FilaEnvio } from '@/types/database';
+import { gerarMensagemDmInstagram } from '@/lib/instagram';
 
 type FilaItemCompleto = FilaEnvio & {
   escolaNome: string;
@@ -79,13 +80,10 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
     if (item.corpo_texto && item.corpo_texto.trim().length > 0) {
       return item.corpo_texto.trim();
     }
-    const primeiroNome = item.contatoNome?.trim().split(/\s+/)[0];
-    const saudacao = primeiroNome ? `Oi ${primeiroNome}, tudo bem?` : 'Olá, tudo bem?';
-    return (
-      `${saudacao} Aqui é o Bruno do Littera. ` +
-      `Acompanho o trabalho do ${item.escolaNome} e queria mostrar como estamos ajudando escolas de Ensino Médio a economizar tempo e recursos na correção de redações do ENEM, com ganho pedagógico real para os alunos. ` +
-      `Posso te mandar um resumo rápido de 2 minutos?`
-    );
+    return gerarMensagemDmInstagram({
+      nomeEscola: item.escolaNome,
+      decisorNome: item.contatoNome || null,
+    });
   };
 
   const carregarItens = async (filtro: string) => {

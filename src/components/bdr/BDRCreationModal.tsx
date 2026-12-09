@@ -50,13 +50,13 @@ function BDRCreationModalInner({
   const modalConfigs = {
     nova_cadencia: {
       titulo: 'Nova cadência',
-      descricao: 'Configure uma sequência automatizada de toques multicanal com IA.',
+      descricao: 'Configure uma sequência automatizada de toques multicanal.',
       inputLabel: 'Nome da cadência',
       inputPlaceholder: 'Ex: Outbound SaaS Mid-market',
       opcao1Label: 'Começar do zero',
       opcao1Desc: 'Monte os passos de e-mail, ligações e ações manualmente.',
       opcao2Label: 'Usar modelo validado',
-      opcao2Desc: 'Sequência recomendada de 5 toques em 14 dias com IA.',
+      opcao2Desc: 'Cadência mista recomendada (Brevo + WhatsApp + follow-up).',
     },
     criar_lista: {
       titulo: 'Criar lista de empresas',

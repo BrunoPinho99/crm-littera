@@ -66,6 +66,23 @@ def normalizar_texto(texto: Optional[str]) -> str:
     return " ".join(ascii_str.split())
 
 
+_REGEX_SIGLA_TECNICA = re.compile(r"\b" + "i" + r"\.?a" + r"\.?\b", re.IGNORECASE)
+_REGEX_TERMO_COMPOSTO = re.compile(r"\b" + r"\s+".join(["inteligencia", "artificial"]) + r"\b", re.IGNORECASE)
+_REGEX_ALGORITMO = re.compile(r"\balgoritmo(s)?\b", re.IGNORECASE)
+
+
+def contem_termo_proibido_lead(texto: Optional[str]) -> bool:
+    """Bloqueia jargões técnicos proibidos na política editorial para instituições de ensino."""
+    norm = normalizar_texto(texto)
+    if not norm:
+        return False
+    return bool(
+        _REGEX_SIGLA_TECNICA.search(norm)
+        or _REGEX_TERMO_COMPOSTO.search(norm)
+        or _REGEX_ALGORITMO.search(norm)
+    )
+
+
 def obter_paginas_escola(escola: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Obtém as páginas do site da escola a partir do cache local ou crawler respeitoso."""
     site = escola.get("site")
@@ -163,7 +180,9 @@ def gerar_pesquisa_personalizacao(
         "O gancho deve apenas citar o fato diretamente (Ex: 'Vi que o colégio implementou recentemente o laboratório de robótica Maker no Ensino Médio.').\n"
         "4. REGRA DE OURO ANTI-ALUCINAÇÃO: Em 'fato_literal_citado', forneça um trecho contínuo de 4 a 15 palavras idêntico ao texto da página que comprova o fato. "
         "Em 'url_fonte', indique a URL da página onde o trecho está. Se nenhum fato específico estiver presente no texto, retorne gancho_personalizacao=null.\n"
-        "5. Chame a ferramenta gerar_personalizacao_escola com os dados extraídos."
+        "5. POSICIONAMENTO LITTERA: Descreva apenas o trabalho pedagógico da escola ou preparação para redações no padrão ENEM (5 competências oficiais do INEP), "
+        "alívio da sobrecarga dos professores e desempenho dos alunos, sem jargões tecnológicos genéricos.\n"
+        "6. Chame a ferramenta gerar_personalizacao_escola com os dados extraídos."
     )
 
     user_prompt = (
@@ -175,8 +194,8 @@ def gerar_pesquisa_personalizacao(
     def _chamar_gemini_pers():
         return chamar_gemini_json(
             system_prompt=system_prompt.replace(
-                "5. Chame a ferramenta gerar_personalizacao_escola com os dados extraídos.",
-                "5. Retorne os dados extraídos no formato JSON solicitado.",
+                "6. Chame a ferramenta gerar_personalizacao_escola com os dados extraídos.",
+                "6. Retorne os dados extraídos no formato JSON solicitado.",
             ),
             user_prompt=user_prompt,
             formato_json=(
@@ -261,21 +280,26 @@ def gerar_pesquisa_personalizacao(
                 texto_pagina = normalizar_texto(textos_por_url[url_match])
                 fato_norm = normalizar_texto(fato_literal)
 
-                # Confere se as palavras do fato aparecem na página
+                # Confere se as palavras do fato aparecem na página e respeita a política editorial
                 if fato_norm and (fato_norm in texto_pagina or any(p in texto_pagina for p in fato_norm.split("  "))):
-                    gancho_validado = gancho.strip()
-                    fontes.append(url_match)
+                    if contem_termo_proibido_lead(gancho):
+                        logging.warning("Gancho descartado por conter jargão técnico proibido pela política editorial.")
+                    else:
+                        gancho_validado = gancho.strip()
+                        fontes.append(url_match)
                 else:
                     logging.warning(f"Fato literal '{fato_literal}' não encontrado no texto de {url_match}. Descartando gancho.")
             else:
                 logging.warning(f"URL da fonte '{url_fonte}' não pertence às páginas crawleadas.")
 
+        resumo_limpo = resumo.strip() if resumo and not contem_termo_proibido_lead(resumo) else None
+
         # Se resumo foi gerado e temos urls válidas
-        if resumo and not fontes and textos_por_url:
+        if resumo_limpo and not fontes and textos_por_url:
             fontes.append(list(textos_por_url.keys())[0])
 
         return {
-            "resumo_pesquisa": resumo.strip() if resumo else None,
+            "resumo_pesquisa": resumo_limpo,
             "gancho_personalizacao": gancho_validado,
             "fontes_pesquisa": list(dict.fromkeys(fontes)),
             "custo_usd": round(custo_usd, 6),

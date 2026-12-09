@@ -203,16 +203,18 @@ export async function POST(request: NextRequest) {
     (contatosCandidatos ?? []) as unknown as ContatoComEscola[]
   ).find((c) => c.telefone && mesmoNumeroBrasileiro(c.telefone, senderNumber));
 
-  // Fallback: o motor envia WhatsApp para o telefone da escola quando o contato não tem número
+  // Fallback: o motor envia WhatsApp para o whatsapp ou telefone da escola quando o contato não tem número
   if (!contatoMatch) {
     const { data: escolasCandidatas } = await supabaseAdmin
       .from('escolas')
-      .select('id, nome, cidade, uf, status_funil, telefone')
-      .ilike('telefone', `%${sufixo8}%`)
+      .select('id, nome, cidade, uf, status_funil, telefone, whatsapp')
+      .or(`telefone.ilike.%${sufixo8}%,whatsapp.ilike.%${sufixo8}%`)
       .limit(10);
 
     const escolaMatch = (escolasCandidatas ?? []).find(
-      (e) => e.telefone && mesmoNumeroBrasileiro(e.telefone as string, senderNumber)
+      (e) =>
+        (e.whatsapp && mesmoNumeroBrasileiro(e.whatsapp as string, senderNumber)) ||
+        (e.telefone && mesmoNumeroBrasileiro(e.telefone as string, senderNumber))
     );
 
     if (escolaMatch) {
@@ -221,7 +223,7 @@ export async function POST(request: NextRequest) {
         escola_id: escolaMatch.id as string,
         nome: null,
         cargo: null,
-        telefone: escolaMatch.telefone as string,
+        telefone: (escolaMatch.whatsapp || escolaMatch.telefone) as string,
         escolas: {
           id: escolaMatch.id as string,
           nome: escolaMatch.nome as string,
@@ -273,26 +275,39 @@ export async function POST(request: NextRequest) {
       .eq('id', contatoMatch.escola_id);
   }
 
-  // 4c. Pausa automaticamente a sequência ativa desse lead
+  // 4c. Pausa e cancela imediatamente todas as sequências e passos futuros dessa escola
   const { data: inscricoesPausadas } = await supabaseAdmin
     .from('inscricoes')
     .update({
-      status: 'pausada',
+      status: 'respondida',
+      motivo_fim: 'Resposta recebida no WhatsApp',
+      proximo_envio_em: null,
       atualizado_em: nowIso,
     })
     .eq('escola_id', contatoMatch.escola_id)
-    .eq('status', 'ativa')
+    .in('status', ['ativa', 'pausada'])
     .select('id');
 
-  if (inscricoesPausadas && inscricoesPausadas.length > 0) {
-    const inscricaoIds = inscricoesPausadas.map((i) => i.id);
+  const { data: todasInscricoesEscola } = await supabaseAdmin
+    .from('inscricoes')
+    .select('id')
+    .eq('escola_id', contatoMatch.escola_id);
+
+  const inscricaoIdsCancelar = Array.from(
+    new Set([
+      ...((inscricoesPausadas || []).map((i) => i.id as string)),
+      ...((todasInscricoesEscola || []).map((i) => i.id as string)),
+    ])
+  );
+
+  if (inscricaoIdsCancelar.length > 0) {
     await supabaseAdmin
       .from('fila_envios')
       .update({
         status: 'descartado',
         erro: 'Lead respondeu no WhatsApp — sequência pausada automaticamente.',
       })
-      .in('inscricao_id', inscricaoIds)
+      .in('inscricao_id', inscricaoIdsCancelar)
       .in('status', ['aguardando_aprovacao', 'aprovado']);
   }
 

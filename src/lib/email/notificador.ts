@@ -66,7 +66,7 @@ export async function enviarAvisoNovaResposta(params: ParametrosAvisoResposta): 
 
         ${params.justificativa ? `
         <div style="background-color: #ffffff; border-left: 3px solid #3b82f6; padding: 10px 14px; margin-bottom: 16px; font-size: 13px; color: #334155;">
-          <strong>Análise da IA:</strong> ${params.justificativa}
+          <strong>Classificação automática:</strong> ${params.justificativa}
         </div>` : ''}
 
         <div style="margin-top: 15px;">

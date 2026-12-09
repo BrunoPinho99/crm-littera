@@ -1,8 +1,16 @@
 import 'server-only';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { enviarEmail } from '@/lib/envio/enviarEmail';
-import { enviarMensagemWhatsApp, validarNumeroWhatsApp } from '@/lib/whatsapp';
+import {
+  enviarMensagemWhatsApp,
+  verificarNumeroAtivoWhatsApp,
+  sortearDelayWhatsAppMs,
+  MAX_WHATSAPP_DIARIO_PADRAO,
+  WHATSAPP_DELAY_MIN_MS_PADRAO,
+  WHATSAPP_DELAY_MAX_MS_PADRAO,
+} from '@/lib/whatsapp';
 import { podeEnviarEmail } from '@/lib/envio/regrasEnvio';
+import { formatarDataSaoPaulo } from '@/lib/envio/limites';
 import { carregarFeriadosSet } from '@/actions/sequencias';
 import { estaNaJanelaDeEnvio, agendarProximoPasso } from './janelas';
 import { renderizarPasso } from './render';
@@ -16,12 +24,91 @@ import {
   FilaEnvio,
 } from '@/types/database';
 
+export interface MotorExecucaoOptions {
+  forcarJanela?: boolean;
+  limite?: number;
+  maxWhatsappDia?: number;
+  whatsappDelayMinMs?: number;
+  whatsappDelayMaxMs?: number;
+  delayFn?: (ms: number) => Promise<void>;
+  randomFn?: () => number;
+  validarWhatsappAtivoFn?: typeof verificarNumeroAtivoWhatsApp;
+}
+
 export interface MotorExecucaoResultado {
   executou: boolean;
   motivo?: string;
   inscricoesProcessadas: number;
   enviosRealizados: number;
   erros: string[];
+}
+
+const PREFIXOS_EMAIL_INSTITUCIONAL =
+  /^(secretaria|contato|atendimento|comunicacao|relacionamento|faleconosco|info|adm|administrativo|pedagogico|coordenacao|diretoria|direcao|ensino|escola|sac)[._-]?/i;
+
+function ehEmailInstitucional(email?: string | null): boolean {
+  if (!email) return false;
+  const localPart = email.trim().toLowerCase().split('@')[0] || '';
+  return PREFIXOS_EMAIL_INSTITUCIONAL.test(localPart);
+}
+
+async function contarWhatsappEnviadosHojeSP(): Promise<number> {
+  try {
+    const hojeSP = formatarDataSaoPaulo(new Date());
+    const inicioDiaIso = `${hojeSP}T00:00:00-03:00`;
+    const query = supabaseAdmin.from('fila_envios').select('id', { count: 'exact', head: true });
+    if (!query || typeof query.eq !== 'function') return 0;
+    const res = await query
+      .eq('canal', 'whatsapp')
+      .eq('status', 'enviado')
+      .gte('enviado_em', inicioDiaIso);
+    return typeof res?.count === 'number' ? res.count : 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function buscarDecisorParaEncaminhamento(
+  escolaId: string,
+  contatoAtual: Contato | null,
+  destinoEnvio: string
+): Promise<{ nome: string; cargo: string | null } | null> {
+  const precisaEncaminhar =
+    !contatoAtual?.nome?.trim() ||
+    contatoAtual.tipo === 'secretaria' ||
+    ehEmailInstitucional(destinoEnvio);
+
+  if (!precisaEncaminhar) return null;
+
+  try {
+    const { data: contatos } = await supabaseAdmin
+      .from('contatos')
+      .select('id, nome, cargo, tipo, principal, descadastrado')
+      .eq('escola_id', escolaId);
+
+    if (!contatos || contatos.length === 0) return null;
+
+    const pesoTipo: Record<string, number> = {
+      coordenador_em: 1,
+      diretor_pedagogico: 2,
+      diretor_geral: 3,
+      mantenedor: 4,
+      outro: 5,
+      secretaria: 9,
+    };
+
+    const candidatos = (contatos as Contato[])
+      .filter((c) => Boolean(c.nome && c.nome.trim()) && c.tipo !== 'secretaria' && !c.descadastrado)
+      .sort((a, b) => (pesoTipo[a.tipo || 'outro'] || 8) - (pesoTipo[b.tipo || 'outro'] || 8));
+
+    if (candidatos.length === 0 || !candidatos[0].nome) return null;
+    return {
+      nome: candidatos[0].nome.trim(),
+      cargo: candidatos[0].cargo || null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -202,12 +289,27 @@ async function selecionarOutroContatoQualificado(
  * 2. Processa inscrições ativas elegíveis, checando regras de parada e preparando o próximo passo na fila
  * 3. Dispara itens aprovados da fila de envio com espaçamento e cabeçalhos de thread (In-Reply-To / References)
  */
-export async function executarMotorSequencias(options?: {
-  forcarJanela?: boolean;
-  limite?: number;
-}): Promise<MotorExecucaoResultado> {
+export async function executarMotorSequencias(
+  options?: MotorExecucaoOptions
+): Promise<MotorExecucaoResultado> {
   const feriadosSet = await carregarFeriadosSet();
   const agora = new Date();
+  const maxWhatsappDia =
+    options?.maxWhatsappDia ??
+    (Number(process.env.MAX_WHATSAPP_DIARIO || MAX_WHATSAPP_DIARIO_PADRAO) ||
+      MAX_WHATSAPP_DIARIO_PADRAO);
+  const waDelayMinMs =
+    options?.whatsappDelayMinMs ??
+    (Number(process.env.WHATSAPP_DELAY_MIN_MS || WHATSAPP_DELAY_MIN_MS_PADRAO) ||
+      WHATSAPP_DELAY_MIN_MS_PADRAO);
+  const waDelayMaxMs =
+    options?.whatsappDelayMaxMs ??
+    (Number(process.env.WHATSAPP_DELAY_MAX_MS || WHATSAPP_DELAY_MAX_MS_PADRAO) ||
+      WHATSAPP_DELAY_MAX_MS_PADRAO);
+  const delayFn =
+    options?.delayFn || ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const randomFn = options?.randomFn || Math.random;
+  const validarWhatsappAtivo = options?.validarWhatsappAtivoFn || verificarNumeroAtivoWhatsApp;
 
   // 1. Checagem de janela comercial
   const naJanela = estaNaJanelaDeEnvio(agora, feriadosSet);
@@ -335,10 +437,24 @@ export async function executarMotorSequencias(options?: {
 
         if (!pularMotivo) {
           if (canal === 'whatsapp') {
-            const telefoneBruto = contatoAlvo?.telefone || (escola as Escola).telefone || '';
-            const validacaoWa = validarNumeroWhatsApp(telefoneBruto);
-            if (validacaoWa.valido) destinoEnvio = validacaoWa.numeroFormatado;
-            else pularMotivo = `sem WhatsApp válido (${validacaoWa.motivo || 'inválido'})`;
+            const escWa = (escola as Escola).whatsapp;
+            const candidatosWa = [escWa, contatoAlvo?.telefone, (escola as Escola).telefone].filter(
+              (tel, idx, arr): tel is string => Boolean(tel && tel.trim()) && arr.indexOf(tel) === idx
+            );
+
+            let ultimoMotivoWa = 'sem número informado';
+            for (const cand of candidatosWa) {
+              const validacaoWa = await validarWhatsappAtivo(cand);
+              if (validacaoWa.valido && validacaoWa.ativo) {
+                destinoEnvio = validacaoWa.numeroFormatado;
+                break;
+              }
+              ultimoMotivoWa = validacaoWa.motivo || 'não confirmado no WhatsApp';
+            }
+
+            if (!destinoEnvio) {
+              pularMotivo = `sem WhatsApp ativo validado (${ultimoMotivoWa})`;
+            }
           } else if (canal === 'instagram') {
             const esc = escola as Escola & { instagram_handle?: string | null; instagram_url?: string | null };
             const handle =
@@ -408,17 +524,24 @@ export async function executarMotorSequencias(options?: {
         }
 
         const assuntoPadrao = canal === 'whatsapp' ? 'Mensagem WhatsApp' : canal === 'instagram' ? 'DM Instagram' : '';
+        const decisorEncaminhamento =
+          canal === 'email'
+            ? await buscarDecisorParaEncaminhamento(inscricao.escola_id, contatoAlvo, destinoEnvio)
+            : null;
+        const primeiroNomeParaTemplate = decisorEncaminhamento ? null : contatoAlvo?.nome || null;
 
         // Renderiza conteúdo do passo
         const renderResult = await renderizarPasso({
           assuntoTemplate: passo.assunto_template || assuntoPadrao,
           corpoTemplate: passo.corpo_template,
           variaveis: {
-            primeiro_nome: contatoAlvo?.nome || null,
+            primeiro_nome: primeiroNomeParaTemplate,
             escola: (escola as Escola).nome,
             cidade: (escola as Escola).cidade || 'Brasília',
-            cargo: contatoAlvo?.cargo || 'Direção Pedagógica',
+            cargo: decisorEncaminhamento?.cargo || contatoAlvo?.cargo || 'Direção Pedagógica',
             gancho: (escola as Escola).gancho_personalizacao,
+            decisor_encaminhamento: decisorEncaminhamento?.nome || null,
+            cargo_decisor_encaminhamento: decisorEncaminhamento?.cargo || null,
             link_agenda: linkAgenda(escola as Escola, contatoAlvo),
             remetente: nomeRemetente,
           },
@@ -485,6 +608,10 @@ export async function executarMotorSequencias(options?: {
     erros.push(`Erro ao obter fila de envios aprovados: ${filaErr.message}`);
   } else if (filaAprovados && filaAprovados.length > 0) {
     let limiteEmailAtingido = false;
+    let limiteWhatsappAtingido = false;
+    let whatsappEnviadosHoje = await contarWhatsappEnviadosHojeSP();
+    let whatsappEnviadosNestaRodada = 0;
+
     for (const item of filaAprovados as FilaEnvio[]) {
       try {
         // Carrega dados da inscrição
@@ -530,15 +657,56 @@ export async function executarMotorSequencias(options?: {
         const extrasInscricao: Record<string, unknown> = {};
 
         if (canalItem === 'whatsapp') {
+          if (limiteWhatsappAtingido || whatsappEnviadosHoje >= maxWhatsappDia) {
+            if (!limiteWhatsappAtingido) {
+              limiteWhatsappAtingido = true;
+              erros.push(`Limite diário conservador de WhatsApp atingido (${whatsappEnviadosHoje}/${maxWhatsappDia}).`);
+            }
+            continue;
+          }
+
+          // Confirma antes do disparo que o número segue ativo no WhatsApp
+          const statusWaAtual = await validarWhatsappAtivo(item.para);
+          if (!statusWaAtual.valido || !statusWaAtual.ativo) {
+            const motivoDescarte = `WhatsApp não confirmado ativo antes do disparo: ${statusWaAtual.motivo || 'indisponível'}`;
+            await supabaseAdmin
+              .from('fila_envios')
+              .update({
+                status: 'descartado',
+                erro: motivoDescarte,
+              })
+              .eq('id', item.id);
+
+            await avancarInscricaoAposEnvio({
+              inscricaoId: inscricao.id,
+              sequenciaId: inscricao.sequencia_id,
+              ordemAtual,
+              feriadosSet,
+            });
+            erros.push(motivoDescarte);
+            continue;
+          }
+
+          // Delay aleatório anti-bloqueio antes do próximo disparo de WhatsApp
+          if (whatsappEnviadosNestaRodada > 0) {
+            const waitMs = sortearDelayWhatsAppMs(waDelayMinMs, waDelayMaxMs, randomFn);
+            if (waitMs > 0) {
+              await delayFn(waitMs);
+            }
+          }
+
           // Disparo real via Evolution API (WhatsApp)
           const resWhatsApp = await enviarMensagemWhatsApp({
-            telefone: item.para,
+            telefone: statusWaAtual.numeroFormatado || item.para,
             texto: item.corpo_texto,
           });
 
           if (!resWhatsApp.sucesso) {
             throw new Error(resWhatsApp.erro || 'Falha ao enviar WhatsApp via Evolution API');
           }
+
+          whatsappEnviadosHoje++;
+          whatsappEnviadosNestaRodada++;
 
           await supabaseAdmin
             .from('fila_envios')

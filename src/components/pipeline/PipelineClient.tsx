@@ -21,7 +21,13 @@ import {
   Users,
   Ban,
   RotateCcw,
+  AtSign,
 } from 'lucide-react';
+import {
+  buildInstagramProfileUrl,
+  extrairHandleInstagramLimpo,
+  gerarMensagemDmInstagram,
+} from '@/lib/instagram';
 import { SchoolSegment, SchoolStatus, SchoolWithRelations } from '@/types/prospeccao';
 import { PipelineCadenceOption, updatePipelineSchoolStageAction } from '@/actions/pipeline';
 import PipelineKanban from './PipelineKanban';
@@ -643,7 +649,7 @@ export default function PipelineClient({
                 <h2 className="text-base font-semibold text-[#FAFAFA] mt-2">
                   {activeSchool.name}
                 </h2>
-                <div className="flex items-center gap-3 text-xs text-zinc-400 mt-1">
+                <div className="flex items-center flex-wrap gap-3 text-xs text-zinc-400 mt-1">
                   <span>
                     {activeSchool.city}/{activeSchool.state} ·{' '}
                     {activeSchool.estimated_students} alunos
@@ -663,6 +669,37 @@ export default function PipelineClient({
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   )}
+                  {(() => {
+                    const igUrl = buildInstagramProfileUrl(activeSchool.instagram);
+                    const igHandle = extrairHandleInstagramLimpo(activeSchool.instagram);
+                    if (!igUrl) return null;
+                    const primaryDm =
+                      activeSchool.decision_makers.find((dm) => dm.is_primary) ||
+                      activeSchool.decision_makers[0] ||
+                      null;
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const dm = gerarMensagemDmInstagram({
+                            nomeEscola: activeSchool.name,
+                            cidade: activeSchool.city,
+                            decisorNome: primaryDm?.full_name || null,
+                            cargoDecisor: primaryDm?.role || null,
+                            gancho: activeSchool.pain_point_summary || null,
+                          });
+                          handleCopy(dm, `DM do Instagram (${igHandle ? `@${igHandle}` : 'perfil'})`);
+                          if (typeof window !== 'undefined') {
+                            window.open(igUrl, '_blank', 'noopener,noreferrer');
+                          }
+                        }}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F97316]/15 hover:bg-[#F97316]/25 text-[#F97316] border border-[#F97316]/35 text-[11px] font-semibold cursor-pointer"
+                      >
+                        <AtSign className="w-3 h-3" />
+                        <span>Copiar DM e abrir Instagram</span>
+                      </button>
+                    );
+                  })()}
                 </div>
               </div>
 

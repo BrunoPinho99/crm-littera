@@ -13,7 +13,14 @@ import {
   ChevronDown,
   ChevronUp,
   Ban,
+  AtSign,
+  Copy,
 } from 'lucide-react';
+import {
+  buildInstagramProfileUrl,
+  extrairHandleInstagramLimpo,
+  gerarMensagemDmInstagram,
+} from '@/lib/instagram';
 import { SchoolStatus, SchoolWithRelations } from '@/types/prospeccao';
 import {
   PIPELINE_COLUMNS,
@@ -408,6 +415,43 @@ export default function PipelineKanban({
                             Nenhum decisor vinculado ainda
                           </div>
                         )}
+
+                        {(() => {
+                          const igUrl = buildInstagramProfileUrl(school.instagram);
+                          const igHandle = extrairHandleInstagramLimpo(school.instagram);
+                          if (!igUrl) return null;
+                          return (
+                            <div
+                              className="pt-2 border-t border-zinc-800/70 flex items-center justify-between gap-2"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <span className="text-[11px] text-pink-300 inline-flex items-center gap-1 truncate">
+                                <AtSign className="w-3 h-3 shrink-0" />
+                                <span className="truncate">{igHandle ? `@${igHandle}` : 'Instagram'}</span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const dm = gerarMensagemDmInstagram({
+                                    nomeEscola: school.name,
+                                    cidade: school.city,
+                                    decisorNome: primaryDm?.full_name || null,
+                                    cargoDecisor: primaryDm?.role || null,
+                                    gancho: school.pain_point_summary || null,
+                                  });
+                                  onCopyContact(dm, 'DM do Instagram');
+                                  if (typeof window !== 'undefined') {
+                                    window.open(igUrl, '_blank', 'noopener,noreferrer');
+                                  }
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F97316]/15 hover:bg-[#F97316]/25 text-[#F97316] border border-[#F97316]/35 text-[10px] font-semibold whitespace-nowrap transition cursor-pointer shrink-0"
+                              >
+                                <Copy className="w-3 h-3" />
+                                <span>Copiar DM e abrir Instagram</span>
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </div>
 
                       {/* Rodapé de Ações Rápidas */}
