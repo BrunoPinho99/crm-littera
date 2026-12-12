@@ -287,6 +287,11 @@ export async function persistirErroBrevo(params: {
   }
 }
 
+export function normalizarBrevoApiKey(rawKey?: string | null): string {
+  if (!rawKey) return '';
+  return rawKey.trim().replace(/^["']|["']$/g, '').trim();
+}
+
 /**
  * Envia um e-mail transacional via API v3 do Brevo (POST https://api.brevo.com/v3/smtp/email)
  */
@@ -294,7 +299,7 @@ export async function enviarEmailViaBrevo(
   options: BrevoEmailPayloadOptions,
   apiKeyOverride?: string
 ): Promise<BrevoEnvioResponse> {
-  const apiKey = apiKeyOverride || process.env.BREVO_API_KEY;
+  const apiKey = normalizarBrevoApiKey(apiKeyOverride ?? process.env.BREVO_API_KEY);
   if (!apiKey) {
     const msg = 'BREVO_API_KEY não configurada no ambiente.';
     await persistirErroBrevo({

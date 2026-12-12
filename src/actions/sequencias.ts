@@ -697,6 +697,11 @@ export async function aprovarItemFilaAction(
 
   const updateData: Record<string, unknown> = {
     status: 'aprovado',
+    agendado_para: new Date().toISOString(),
+    erro: null,
+    delivery_status: null,
+    delivery_evento_em: null,
+    delivery_detalhes: null,
   };
 
   if (edicao?.para) {
@@ -812,7 +817,14 @@ export async function aprovarTodosFilaAction(): Promise<{ success: boolean; tota
 
   const { data, error } = await supabaseAdmin
     .from('fila_envios')
-    .update({ status: 'aprovado' })
+    .update({
+      status: 'aprovado',
+      agendado_para: new Date().toISOString(),
+      erro: null,
+      delivery_status: null,
+      delivery_evento_em: null,
+      delivery_detalhes: null,
+    })
     .eq('status', 'aguardando_aprovacao')
     .select('id');
 
@@ -829,7 +841,7 @@ export async function descartarItemFilaAction(filaId: string): Promise<{ success
 
   const { data: item } = await supabaseAdmin
     .from('fila_envios')
-    .select('inscricao_id, passo_id')
+    .select('inscricao_id, passo_id, sequencia_passos(ordem)')
     .eq('id', filaId)
     .single();
 
@@ -840,42 +852,55 @@ export async function descartarItemFilaAction(filaId: string): Promise<{ success
 
   if (error) return { success: false, error: error.message };
 
-  // Avança a inscrição para não travar o fluxo
+  // Avança a inscrição para o próximo passo ativo sem travar o fluxo
   if (item?.inscricao_id) {
     const { data: inscricao } = await supabaseAdmin
       .from('inscricoes')
-      .select('passo_atual, sequencia_id')
+      .select('passo_atual, sequencia_id, status')
       .eq('id', item.inscricao_id)
       .single();
 
-    if (inscricao) {
-      const { data: proximoPasso } = await supabaseAdmin
-        .from('sequencia_passos')
-        .select('dias_apos_anterior')
-        .eq('sequencia_id', inscricao.sequencia_id)
-        .eq('ordem', inscricao.passo_atual + 2)
-        .maybeSingle();
-
-      const feriadosSet = await carregarFeriadosSet();
-      const diasApos = proximoPasso?.dias_apos_anterior || 3;
-      const proximoEnvio = calcularProximaJanelaValida(
-        new Date(Date.now() + diasApos * 24 * 60 * 60 * 1000),
-        feriadosSet,
-        false
-      );
-
-      await supabaseAdmin
-        .from('inscricoes')
-        .update({
-          passo_atual: inscricao.passo_atual + 1,
-          proximo_envio_em: proximoEnvio.toISOString(),
-        })
-        .eq('id', item.inscricao_id);
+    if (inscricao && inscricao.status === 'ativa') {
+      const passoRel = item.sequencia_passos as unknown as { ordem?: number } | null;
+      const ordemAtual = passoRel?.ordem || (inscricao.passo_atual || 0) + 1;
+      const { avancarInscricaoAposEnvio } = await import('@/lib/sequencias/motor');
+      await avancarInscricaoAposEnvio({
+        inscricaoId: item.inscricao_id,
+        sequenciaId: inscricao.sequencia_id,
+        ordemAtual,
+      });
     }
   }
 
   revalidatePath('/fila');
   return { success: true };
+}
+
+export interface StatusCaixaEnvioFila {
+  temCaixaAtiva: boolean;
+  totalCaixas: number;
+  caixaInativaEmail: string | null;
+  motivoDesativacao: string | null;
+}
+
+export async function getStatusCaixasEnvioFilaAction(): Promise<StatusCaixaEnvioFila> {
+  await requireUser();
+
+  const { data } = await supabaseAdmin
+    .from('caixas_envio')
+    .select('email, ativo, motivo_desativacao')
+    .order('criado_em', { ascending: true });
+
+  const lista = data || [];
+  const ativa = lista.find((c) => Boolean(c.ativo));
+  const primeiraInativa = lista.find((c) => !c.ativo);
+
+  return {
+    temCaixaAtiva: Boolean(ativa),
+    totalCaixas: lista.length,
+    caixaInativaEmail: (primeiraInativa?.email as string | null) ?? null,
+    motivoDesativacao: (primeiraInativa?.motivo_desativacao as string | null) ?? null,
+  };
 }
 
 

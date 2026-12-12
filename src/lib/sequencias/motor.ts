@@ -403,13 +403,13 @@ export async function executarMotorSequencias(
           continue;
         }
 
-        // Verifica se já existe item enfileirado para este passo desta inscrição
+        // Verifica se já existe item enfileirado (ou aguardando retry após erro) para este passo
         const { data: itensExistentes } = await supabaseAdmin
           .from('fila_envios')
           .select('id, status')
           .eq('inscricao_id', inscricao.id)
           .eq('passo_id', passo.id)
-          .in('status', ['aguardando_aprovacao', 'aprovado'])
+          .in('status', ['aguardando_aprovacao', 'aprovado', 'erro'])
           .limit(1);
 
         if (itensExistentes && itensExistentes.length > 0) {

@@ -1,5 +1,5 @@
 import { requireUser } from '@/lib/auth';
-import { getFilaEnviosAction } from '@/actions/sequencias';
+import { getFilaEnviosAction, getStatusCaixasEnvioFilaAction } from '@/actions/sequencias';
 import FilaClient from './FilaClient';
 
 export const metadata = {
@@ -9,7 +9,10 @@ export const metadata = {
 
 export default async function FilaPage() {
   await requireUser();
-  const itensIniciais = await getFilaEnviosAction('aguardando_aprovacao');
+  const [itensIniciais, caixaStatus] = await Promise.all([
+    getFilaEnviosAction('aguardando_aprovacao'),
+    getStatusCaixasEnvioFilaAction(),
+  ]);
 
-  return <FilaClient initialItens={itensIniciais} />;
+  return <FilaClient initialItens={itensIniciais} initialCaixaStatus={caixaStatus} />;
 }

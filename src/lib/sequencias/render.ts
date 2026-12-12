@@ -90,6 +90,42 @@ export function contarPalavrasDoCorpo(texto: string, remetente?: string): number
 }
 
 /**
+ * Condensa um gancho longo preservando sentido completo até o limite máximo de palavras,
+ * priorizando cortes naturais em pontuação de fim de frase ou vírgula.
+ */
+export function condensarGanchoParaLimite(gancho: string, maxPalavras = 20): string {
+  const limpo = (gancho || '').trim().replace(/\s+/g, ' ');
+  if (!limpo) return '';
+  if (contarPalavras(limpo) <= maxPalavras) return limpo;
+
+  const clausulas = limpo
+    .split(/(?<=[.,;!?])\s+/)
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  let acumulado = '';
+  for (const cl of clausulas) {
+    const candidato = acumulado ? `${acumulado} ${cl}` : cl;
+    if (contarPalavras(candidato) <= maxPalavras) {
+      acumulado = candidato;
+    } else {
+      break;
+    }
+  }
+
+  if (acumulado && contarPalavras(acumulado) >= Math.min(6, maxPalavras)) {
+    return acumulado.replace(/[,;:\s]+$/, '') + (/[.!?]$/.test(acumulado) ? '' : '.');
+  }
+
+  const palavras = limpo.split(' ').slice(0, Math.max(1, maxPalavras));
+  while (palavras.length > 5 && /^(de|da|do|das|dos|e|ou|para|com|em|no|na|nos|nas|que|a|o)$/i.test(palavras[palavras.length - 1])) {
+    palavras.pop();
+  }
+  const base = palavras.join(' ').replace(/[,;:\s]+$/, '');
+  return /[.!?]$/.test(base) ? base : `${base}.`;
+}
+
+/**
  * Reescreve a abertura do e-mail usando o gancho de personalização
  */
 export async function reescreverAberturaComIa(
@@ -253,7 +289,7 @@ export async function renderizarPasso(options: RenderPassoOptions): Promise<Rend
   };
 
   const assuntoFinal = aplicarSubstituicao(normalizarQuebras(assuntoTemplate).replace(/\s*\n\s*/g, ' '));
-  const corpoTextoFinal = aplicarSubstituicao(corpoProcessado);
+  let corpoTextoFinal = aplicarSubstituicao(corpoProcessado);
 
   // 1. Validação: Assunto ou corpo vazios
   if (!assuntoFinal || !corpoTextoFinal) {
@@ -322,7 +358,14 @@ export async function renderizarPasso(options: RenderPassoOptions): Promise<Rend
   }
 
   // 5. Validação: Limite estrito de palavras (só o corpo: sem saudação, links e assinatura)
-  const totalPalavras = contarPalavrasDoCorpo(corpoTextoFinal, remetente);
+  let totalPalavras = contarPalavrasDoCorpo(corpoTextoFinal, remetente);
+  if (totalPalavras > limitePalavras && ganchoFinal && (usarIa || contarPalavras(ganchoFinal) > 20)) {
+    const excesso = totalPalavras - limitePalavras;
+    const alvoGancho = Math.max(8, contarPalavras(ganchoFinal) - excesso);
+    mapaVariaveis.gancho = condensarGanchoParaLimite(ganchoFinal, alvoGancho);
+    corpoTextoFinal = aplicarSubstituicao(corpoProcessado);
+    totalPalavras = contarPalavrasDoCorpo(corpoTextoFinal, remetente);
+  }
   if (totalPalavras > limitePalavras) {
     return {
       sucesso: false,

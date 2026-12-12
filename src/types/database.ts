@@ -131,6 +131,7 @@ export interface CaixaEnvio {
   email: string;
   nome_remetente: string;
   ativo: boolean;
+  motivo_desativacao?: string | null;
   limite_diario_inicial: number;
   incremento_semanal: number;
   limite_diario_maximo: number;
@@ -142,6 +143,7 @@ export interface CaixaEnvio {
   ultima_leitura_em?: string | null;
   google_refresh_token?: string | null;
   criado_em: string;
+  atualizado_em?: string | null;
 }
 
 export interface Descadastro {

@@ -29,6 +29,7 @@ import {
   descartarItemFilaAction,
   executarMotorAction,
   concluirEnvioInstagramAction,
+  StatusCaixaEnvioFila,
 } from '@/actions/sequencias';
 import { FilaEnvio } from '@/types/database';
 import { gerarMensagemDmInstagram } from '@/lib/instagram';
@@ -42,9 +43,10 @@ type FilaItemCompleto = FilaEnvio & {
 
 interface FilaClientProps {
   initialItens: FilaItemCompleto[];
+  initialCaixaStatus?: StatusCaixaEnvioFila;
 }
 
-export default function FilaClient({ initialItens }: FilaClientProps) {
+export default function FilaClient({ initialItens, initialCaixaStatus }: FilaClientProps) {
   const [itens, setItens] = useState<FilaItemCompleto[]>(initialItens);
   const [statusFiltro, setStatusFiltro] = useState<string>('aguardando_aprovacao');
   const [loading, setLoading] = useState(false);
@@ -131,16 +133,27 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
     }
   };
 
-  const handleAprovarDireto = async (id: string) => {
+  const handleAprovarDireto = async (id: string, dispararAgora = false) => {
     if (actionLoadingId) return;
     setActionLoadingId(id);
     try {
       const res = await aprovarItemFilaAction(id);
-      if (res.success) {
-        await carregarItens(statusFiltro);
-        mostrarFeedback('Envio aprovado.');
-      } else {
+      if (!res.success) {
         mostrarFeedback(`Erro ao aprovar: ${res.error}`, 'aviso');
+        return;
+      }
+
+      if (dispararAgora) {
+        const resMotor = await executarMotorAction(true);
+        await carregarItens(statusFiltro);
+        const aviso = resMotor.erros.length > 0 ? ` (${resMotor.erros[0]})` : '';
+        mostrarFeedback(
+          `Ciclo executado: ${resMotor.enviosRealizados} envio(s) realizado(s).${aviso}`,
+          resMotor.erros.length > 0 ? 'aviso' : 'ok'
+        );
+      } else {
+        await carregarItens(statusFiltro);
+        mostrarFeedback('Envio aprovado. Clique em "Executar 1 ciclo agora" para disparar imediatamente.');
       }
     } catch (err) {
       console.error(err);
@@ -187,7 +200,7 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
       const res = await aprovarTodosFilaAction();
       if (res.success) {
         await carregarItens(statusFiltro);
-        mostrarFeedback(`${res.total} item(ns) aprovado(s) com sucesso.`);
+        mostrarFeedback(`${res.total} item(ns) aprovado(s). Clique em "Executar 1 ciclo agora" para disparar já.`);
       } else {
         mostrarFeedback(`Erro ao aprovar todos: ${res.error}`, 'aviso');
       }
@@ -435,6 +448,33 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
         </div>
       </div>
 
+      {/* Alerta de Caixa Inativa */}
+      {initialCaixaStatus && !initialCaixaStatus.temCaixaAtiva && (
+        <div className="p-4 rounded-2xl border border-[#EF4444]/35 bg-[#EF4444]/10 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 text-[#EF4444] shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold text-[#FAFAFA]">
+                {initialCaixaStatus.totalCaixas === 0
+                  ? 'Nenhuma caixa de envio cadastrada no sistema.'
+                  : `Envios de e-mail bloqueados — caixa ${initialCaixaStatus.caixaInativaEmail || ''} desativada`}
+              </p>
+              <p className="text-[#9CA3AF]">
+                {initialCaixaStatus.motivoDesativacao ||
+                  'Configure ou reative uma caixa de envio via Brevo API para liberar os disparos.'}
+              </p>
+            </div>
+          </div>
+          <Link
+            href="/configuracoes/email"
+            className="shrink-0 inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full text-xs font-semibold bg-[#EF4444] hover:bg-[#DC2626] text-white transition"
+          >
+            <span>Configurar e Reativar Caixa</span>
+            <ExternalLink className="w-3 h-3" />
+          </Link>
+        </div>
+      )}
+
       {/* Abas de Filtro */}
       <div className="flex items-center gap-2 overflow-x-auto border-b border-white/8">
         {abas.map((aba) => {
@@ -574,19 +614,33 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
                   </div>
 
                   {/* Ações */}
-                  <div className="flex items-center gap-2 self-end sm:self-center flex-wrap">
-                    {item.canal === 'instagram' &&
-                      (item.status === 'aguardando_aprovacao' || item.status === 'aprovado') && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => handleAbrirEdicao(item)}
-                            disabled={actionLoadingId === item.id}
-                            className="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium bg-[#1A1A1E] hover:bg-white/10 text-[#FAFAFA] border border-white/8 transition cursor-pointer"
-                          >
-                            <Edit2 className="w-3.5 h-3.5 text-[#9CA3AF]" />
-                            <span>Editar</span>
-                          </button>
+                  {(() => {
+                    const isInstagramAtivo =
+                      item.canal === 'instagram' &&
+                      (item.status === 'aguardando_aprovacao' || item.status === 'aprovado');
+                    const isAutomaticoEditavel =
+                      item.canal !== 'instagram' &&
+                      (item.status === 'aguardando_aprovacao' ||
+                        item.status === 'aprovado' ||
+                        item.status === 'erro');
+
+                    if (!isInstagramAtivo && !isAutomaticoEditavel) {
+                      return null;
+                    }
+
+                    return (
+                      <div className="flex items-center gap-2 self-end sm:self-center flex-wrap">
+                        <button
+                          type="button"
+                          onClick={() => handleAbrirEdicao(item)}
+                          disabled={actionLoadingId === item.id}
+                          className="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium bg-[#1A1A1E] hover:bg-white/10 text-[#FAFAFA] border border-white/8 transition cursor-pointer"
+                        >
+                          <Edit2 className="w-3.5 h-3.5 text-[#9CA3AF]" />
+                          <span>Editar</span>
+                        </button>
+
+                        {isInstagramAtivo && (
                           <button
                             type="button"
                             onClick={() => handleCopiarDmEAbrirInstagram(item)}
@@ -597,38 +651,56 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
                             <span>Copiar DM e Abrir Instagram</span>
                             <ExternalLink className="w-3 h-3" />
                           </button>
+                        )}
+
+                        {item.canal !== 'instagram' && item.status === 'aguardando_aprovacao' && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleAprovarDireto(item.id)}
+                              disabled={actionLoadingId === item.id}
+                              className="flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white hover:bg-neutral-200 text-black transition cursor-pointer disabled:opacity-50"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>Aprovar</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleAprovarDireto(item.id, true)}
+                              disabled={actionLoadingId === item.id || isMotorRunning}
+                              className="flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#F97316] hover:bg-[#EA580C] text-black transition cursor-pointer disabled:opacity-50"
+                              title="Aprovar e disparar imediatamente"
+                            >
+                              <Play className="w-3 h-3 fill-current" />
+                              <span>Aprovar e enviar</span>
+                            </button>
+                          </>
+                        )}
+
+                        {item.canal !== 'instagram' && item.status === 'aprovado' && (
                           <button
                             type="button"
-                            onClick={() => handleDescartar(item.id)}
-                            disabled={actionLoadingId === item.id}
-                            className="p-2 rounded-full text-[#9CA3AF] hover:text-[#EF4444] hover:bg-[#EF4444]/10 transition cursor-pointer"
-                            title="Descartar este envio"
+                            onClick={handleExecutarMotorAgora}
+                            disabled={isMotorRunning}
+                            className="flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#F97316] hover:bg-[#EA580C] text-black transition cursor-pointer disabled:opacity-50"
                           >
-                            <Trash2 className="w-4 h-4" />
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>Enviar agora</span>
                           </button>
-                        </>
-                      )}
+                        )}
 
-                    {item.canal !== 'instagram' && item.status === 'aguardando_aprovacao' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => handleAbrirEdicao(item)}
-                          disabled={actionLoadingId === item.id}
-                          className="flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium bg-[#1A1A1E] hover:bg-white/10 text-[#FAFAFA] border border-white/8 transition cursor-pointer"
-                        >
-                          <Edit2 className="w-3.5 h-3.5 text-[#9CA3AF]" />
-                          <span>Editar</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleAprovarDireto(item.id)}
-                          disabled={actionLoadingId === item.id}
-                          className="flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-white hover:bg-neutral-200 text-black transition cursor-pointer disabled:opacity-50"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Aprovar</span>
-                        </button>
+                        {item.canal !== 'instagram' && item.status === 'erro' && (
+                          <button
+                            type="button"
+                            onClick={() => handleAprovarDireto(item.id, true)}
+                            disabled={actionLoadingId === item.id || isMotorRunning}
+                            className="flex items-center gap-1 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-[#F97316] hover:bg-[#EA580C] text-black transition cursor-pointer disabled:opacity-50"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>Tentar novamente</span>
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           onClick={() => handleDescartar(item.id)}
@@ -638,9 +710,9 @@ export default function FilaClient({ initialItens }: FilaClientProps) {
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
-                      </>
-                    )}
-                  </div>
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Confirmação Instagram */}

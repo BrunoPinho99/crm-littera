@@ -49,16 +49,19 @@ export async function salvarCaixaEnvioAction(
 ): Promise<{ success: boolean; error?: string }> {
   await requireUser();
 
+  const agoraIso = new Date().toISOString();
   const { error } = await supabaseAdmin
     .from('caixas_envio')
     .update({
       nome_remetente: dados.nome_remetente.trim(),
       ativo: dados.ativo,
+      ...(dados.ativo ? { motivo_desativacao: null } : {}),
       assinatura_html: dados.assinatura_html || null,
       limite_diario_inicial: Number(dados.limite_diario_inicial),
       incremento_semanal: Number(dados.incremento_semanal),
       limite_diario_maximo: Number(dados.limite_diario_maximo),
       aquecimento_inicio: dados.aquecimento_inicio,
+      atualizado_em: agoraIso,
     })
     .eq('id', caixaId);
 
@@ -67,8 +70,85 @@ export async function salvarCaixaEnvioAction(
     return { success: false, error: 'Falha ao salvar as configurações da caixa.' };
   }
 
+  if (dados.ativo) {
+    await supabaseAdmin
+      .from('alertas_sistema')
+      .update({ ativo: false, resolvido_em: agoraIso })
+      .eq('tipo', 'caixa_desconectada')
+      .eq('ativo', true);
+  }
+
   revalidatePath('/configuracoes/email');
+  revalidatePath('/fila');
+  revalidatePath('/saude');
   return { success: true };
+}
+
+export async function reativarCaixaETestarAction(params: {
+  caixaId: string;
+  emailDestino: string;
+}): Promise<{
+  success: boolean;
+  provedorMessageId?: string;
+  rfcMessageId?: string;
+  provedorThreadId?: string;
+  caixaEmail?: string;
+  caixaAtiva: boolean;
+  motivoDesativacao: string | null;
+  error?: string;
+}> {
+  await requireUser();
+  const agoraIso = new Date().toISOString();
+
+  const { error: ativarErr } = await supabaseAdmin
+    .from('caixas_envio')
+    .update({
+      ativo: true,
+      motivo_desativacao: null,
+      atualizado_em: agoraIso,
+    })
+    .eq('id', params.caixaId);
+
+  if (ativarErr) {
+    return {
+      success: false,
+      caixaAtiva: false,
+      motivoDesativacao: ativarErr.message,
+      error: `Falha ao reativar a caixa: ${ativarErr.message}`,
+    };
+  }
+
+  const resTeste = await enviarEmailTesteAction({
+    caixaId: params.caixaId,
+    emailDestino: params.emailDestino,
+  });
+
+  const { data: caixaAtualizada } = await supabaseAdmin
+    .from('caixas_envio')
+    .select('ativo, motivo_desativacao')
+    .eq('id', params.caixaId)
+    .maybeSingle();
+
+  const caixaAtiva = Boolean(caixaAtualizada?.ativo);
+  const motivoDesativacao = (caixaAtualizada?.motivo_desativacao as string | null) ?? null;
+
+  if (resTeste.success && caixaAtiva) {
+    await supabaseAdmin
+      .from('alertas_sistema')
+      .update({ ativo: false, resolvido_em: new Date().toISOString() })
+      .eq('tipo', 'caixa_desconectada')
+      .eq('ativo', true);
+  }
+
+  revalidatePath('/configuracoes/email');
+  revalidatePath('/fila');
+  revalidatePath('/saude');
+
+  return {
+    ...resTeste,
+    caixaAtiva,
+    motivoDesativacao,
+  };
 }
 
 export async function enviarEmailTesteAction(params: {

@@ -143,7 +143,14 @@ export async function enviarEmail(params: EnviarEmailParams): Promise<EnviarEmai
     contatoId: contatoId || null,
   });
 
-  const appUrl = (process.env.APP_URL || 'https://littera.app.br').replace(/\/$/, '');
+  const appUrl = (
+    process.env.APP_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : '') ||
+    'https://crm-littera.vercel.app'
+  ).replace(/\/$/, '');
   const unsubscribeUrl = `${appUrl}/descadastro?t=${encodeURIComponent(token)}`;
 
   // 5. Enviar via Brevo API
@@ -218,6 +225,7 @@ export async function enviarEmail(params: EnviarEmailParams): Promise<EnviarEmai
       .update({
         enviados_hoje: novoEnviadosHoje,
         data_contador: limite.dataAtualStr,
+        motivo_desativacao: null,
       })
       .eq('id', caixa.id);
   }

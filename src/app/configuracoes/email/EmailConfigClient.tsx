@@ -19,6 +19,7 @@ import {
   CaixaEnvioComLimite,
   salvarCaixaEnvioAction,
   enviarEmailTesteAction,
+  reativarCaixaETestarAction,
 } from '@/actions/email-config';
 
 interface EmailConfigClientProps {
@@ -110,6 +111,7 @@ export default function EmailConfigClient({
                   ...c,
                   nome_remetente: nomeRemetente,
                   ativo,
+                  ...(ativo ? { motivo_desativacao: null } : {}),
                   aquecimento_inicio: aquecimentoInicio,
                   limite_diario_inicial: Number(limiteInicial),
                   incremento_semanal: Number(incrementoSemanal),
@@ -145,10 +147,39 @@ export default function EmailConfigClient({
     setResultadoTeste(null);
 
     try {
-      const res = await enviarEmailTesteAction({
-        caixaId: caixaAtual?.id,
-        emailDestino: emailTeste,
-      });
+      let res: {
+        success: boolean;
+        provedorMessageId?: string;
+        rfcMessageId?: string;
+        provedorThreadId?: string;
+        caixaEmail?: string;
+        error?: string;
+      };
+
+      if (caixaAtual && !caixaAtual.ativo) {
+        const resReativar = await reativarCaixaETestarAction({
+          caixaId: caixaAtual.id,
+          emailDestino: emailTeste,
+        });
+        setAtivo(resReativar.caixaAtiva);
+        setCaixas((prev) =>
+          prev.map((c) =>
+            c.id === caixaAtual.id
+              ? {
+                  ...c,
+                  ativo: resReativar.caixaAtiva,
+                  motivo_desativacao: resReativar.motivoDesativacao,
+                }
+              : c
+          )
+        );
+        res = resReativar;
+      } else {
+        res = await enviarEmailTesteAction({
+          caixaId: caixaAtual?.id,
+          emailDestino: emailTeste,
+        });
+      }
 
       if (res.success) {
         setResultadoTeste({
@@ -230,6 +261,47 @@ export default function EmailConfigClient({
             </Link>
           </div>
         </div>
+
+        {/* Alerta de Caixa Pausada / Bloqueada */}
+        {caixaAtual && (!caixaAtual.ativo || caixaAtual.motivo_desativacao) && (
+          <div className="p-4 rounded-2xl border border-rose-300 dark:border-rose-900/70 bg-rose-50 dark:bg-rose-950/30 text-rose-900 dark:text-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+              <div className="space-y-1 text-xs">
+                <p className="font-bold text-sm">
+                  Envio de e-mails bloqueado — caixa {caixaAtual.email} desativada
+                </p>
+                <p className="text-rose-800 dark:text-rose-300">
+                  {caixaAtual.motivo_desativacao ||
+                    'A caixa está pausada manualmente. Reative-a abaixo para retomar os disparos.'}
+                </p>
+                {caixaAtual.motivo_desativacao?.includes('BREVO_API_KEY') && (
+                  <p className="text-[11px] text-rose-700/90 dark:text-rose-300/80">
+                    Confira a variável <code>BREVO_API_KEY</code> nas configurações do projeto na Vercel, faça o redeploy e depois clique em <strong>Reativar e enviar teste</strong> abaixo.
+                  </p>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleEnviarTeste}
+              disabled={enviandoTeste}
+              className="shrink-0 inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white transition cursor-pointer"
+            >
+              {enviandoTeste ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Testando...</span>
+                </>
+              ) : (
+                <>
+                  <Send className="w-3.5 h-3.5" />
+                  <span>Reativar e enviar teste</span>
+                </>
+              )}
+            </button>
+          </div>
+        )}
 
         {/* Resumo e Status da Caixa de Envio */}
         {caixaAtual && (
@@ -364,7 +436,11 @@ export default function EmailConfigClient({
               ) : (
                 <>
                   <Send className="w-3.5 h-3.5" />
-                  <span>Enviar e-mail de teste para mim</span>
+                  <span>
+                    {caixaAtual && !caixaAtual.ativo
+                      ? 'Reativar caixa e enviar e-mail de teste'
+                      : 'Enviar e-mail de teste para mim'}
+                  </span>
                 </>
               )}
             </button>
